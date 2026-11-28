@@ -25,10 +25,12 @@ const { createKaspaClient } = require("./src/kaspa");
 const { createRiskModel } = require("./src/risk/models");
 const { createStore } = require("./src/state");
 const { createFirewall } = require("./src/firewall");
+const { createFraudDesk } = require("./src/fraud-desk");
+const { createReplyInterpreter } = require("./src/interpret");
 const { renderCardSvg, renderCardPng, fraudCaption } = require("./src/card");
 const { SCENARIOS } = require("./src/fixtures");
-const { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, syncWebhook, zernioError } = require("./src/providers/zernio");
-const { SimulatedNotificationProvider, SimulatedSocialProvider } = require("./src/providers/simulated");
+const { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, ZernioTelegramGroupChannel, syncWebhook, zernioError } = require("./src/providers/zernio");
+const { SimulatedNotificationProvider, SimulatedSocialProvider, SimulatedGroupChannel } = require("./src/providers/simulated");
 const { rateLimit, isLocalRequest, clientId, verifyZernioSignature, validateZernioEvent } = require("./src/security");
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,7 +50,12 @@ const social = instagramProvider || (config.demoMode ? new SimulatedSocialProvid
 const store = createStore();
 const kaspa = createKaspaClient({ ...config.kaspa, useFixtures: config.kaspaMock });
 const riskModel = createRiskModel(config.ai);
-const firewall = createFirewall({ config, store, kaspa, riskModel, notifier, social });
+const group = zernio && z.telegramAccountId ? new ZernioTelegramGroupChannel({ client: zernio, accountId: z.telegramAccountId }) : new SimulatedGroupChannel();
+const hooks = { groupLive: group.live };
+const firewall = createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks });
+const desk = createFraudDesk({ store, firewall, group, interpreter: createReplyInterpreter(config.ai), allowedSenders: z.telegramAllowedSenders });
+hooks.onFlagged = desk.onFlagged;
+hooks.onInstagramUrl = desk.onInstagramUrl;
 
 const publicLink = { url: null, webhookId: null, webhookStatus: "not started", lastEventAt: null, lastEvent: null };
 
@@ -75,6 +82,7 @@ function analyzeResponse(tx) {
     engine: tx.engine,
     split: tx.split,
     owner_alert: tx.ownerAlert,
+    instagram_decision: tx.instagramPrompt?.status ?? null,
   };
 }
 
@@ -89,7 +97,10 @@ function statusResponse(tx) {
     factors: tx.factors,
     reason: tx.reason,
     whatsapp_sent: tx.ownerAlert.sent,
+    telegram_alert_sent: tx.ownerAlert.channel === "telegram-group" ? tx.ownerAlert.sent : false,
     instagram_status: tx.instagram.status,
+    instagram_decision: tx.instagramPrompt?.status ?? null,
+    instagram_note: tx.instagramPrompt?.customNote ?? null,
   };
 }
 
@@ -103,6 +114,7 @@ const dashboardView = (tx) => ({
   original_decision: tx.originalDecision,
   ai_error: tx.aiError,
   instagram: tx.instagram,
+  instagram_prompt: tx.instagramPrompt,
   messages: tx.messages,
   history: tx.history,
   created_at: tx.createdAt,
@@ -134,6 +146,8 @@ app.get("/api/health", (_req, res) => {
     zernio: { connected: Boolean(zernio) },
     messaging: { live: notifier.live, provider: notifier.name, platform: z.msgPlatform, accountConfigured: Boolean(z.msgAccountId), ownerConfigured: Boolean(z.ownerId) },
     instagram: { live: social.live && Boolean(instagramProvider), configured: Boolean(z.instagramAccountId) },
+    telegramGroup: { live: group.live, configured: Boolean(z.telegramAccountId), senderAllowlist: z.telegramAllowedSenders.length > 0 },
+    replyInterpreter: config.ai.provider === "rules" || (!config.ai.geminiKey && !config.ai.anthropicKey) ? "rules" : config.ai.geminiKey && config.ai.provider !== "anthropic" ? "gemini" : "anthropic",
     webhook: { ...publicLink, signatureCheck: Boolean(config.zernio.webhookSecret) },
     thresholds: { highKas: config.risk.highThresholdKas, criticalKas: config.risk.criticalThresholdKas },
     transactions: store.txs.size,
@@ -175,16 +189,24 @@ app.post("/api/webhooks/zernio", limits.webhook, async (req, res) => {
   const body = req.body;
 
   // ── Simulated owner reply (demo): explicitly marked, localhost only ──
-  const simulated = req.get("x-kaspaguard-simulated") === "1" || (body && typeof body.reply === "string" && body.event === undefined);
+  const simulated =
+    req.get("x-kaspaguard-simulated") === "1" || (body && (typeof body.reply === "string" || typeof body.replyText === "string") && body.event === undefined);
   if (simulated) {
     if (!config.allowSimulatedReplies) return res.status(403).json({ error: "Simulated replies are disabled" });
     if (!isLocalRequest(req)) {
       log.warn("webhook.suspicious", { reason: "simulated reply from non-local client", client: clientId(req) });
       return res.status(403).json({ error: "Simulated replies are only accepted from localhost" });
     }
+    if (body.txId !== undefined && !isTxId(body.txId)) return res.status(400).json({ error: "Malformed txId" });
+    // { txId, replyText }: simulates a reply in the Telegram group (AI-interpreted Instagram decision).
+    if (typeof body?.replyText === "string") {
+      const replyText = body.replyText.trim();
+      if (!replyText || replyText.length > 1000) return res.status(400).json({ error: "replyText must be 1-1000 characters" });
+      const result = await desk.handleReply({ text: replyText, txId: body.txId, source: "simulated" });
+      return res.status(result.ok ? 200 : 409).json({ source: "simulated-telegram", ...result });
+    }
     const reply = typeof body?.reply === "string" ? body.reply.trim() : "";
     if (!reply || reply.length > 100) return res.status(400).json({ error: "reply must be 1-100 characters" });
-    if (body.txId !== undefined && !isTxId(body.txId)) return res.status(400).json({ error: "Malformed txId" });
     const result = await firewall.handleOwnerCommand({ text: body.txId ? `${reply} ${body.txId}` : reply, source: "simulated" });
     return res.status(result.ok ? 200 : 409).json({ source: "simulated", ...result });
   }
@@ -217,12 +239,32 @@ app.post("/api/webhooks/zernio", limits.webhook, async (req, res) => {
 
     if (body.event.startsWith("post.")) return firewall.applyPostWebhook(body);
     if (body.event !== "message.received" || body.message.direction === "outgoing") return;
+    const md = body.metadata || {};
+    const text = [md.interactiveId, md.buttonPayload, md.callbackData, md.postbackPayload, md.quickReplyPayload, body.message.text].filter((x) => typeof x === "string").join(" ");
+
+    // Reply in the connected Telegram group/channel → Instagram decision (or an explicit APPROVE/FREEZE).
+    if (desk.isFromGroup(body)) {
+      if (!desk.senderAllowed(body.message.sender)) {
+        return log.warn("webhook.suspicious", { reason: "telegram sender not in TELEGRAM_ALLOWED_SENDERS", sender: body.message.sender?.id ?? null });
+      }
+      const cmd = firewall.parseCommand(text);
+      if (cmd.command === "APPROVE" || cmd.command === "FREEZE") {
+        const result = await firewall.handleOwnerCommand({ text, source: "telegram-group" });
+        return void (result.txId && store.get(result.txId)?.processedWebhookIds.push(eventId));
+      }
+      const result = await desk.handleReply({
+        text,
+        quotedMessageId: md.quotedMessageId ?? md.quotedMessage?.platformMessageId ?? null,
+        source: "telegram-group",
+        sender: body.message.sender,
+      });
+      return void (result.txId && store.get(result.txId)?.processedWebhookIds.push(eventId));
+    }
+
     if (!notifier.isFromOwner(body)) {
       return log.warn("webhook.suspicious", { reason: "message from non-owner", sender: body.message.sender?.id ?? null });
     }
     notifier.learnConversation(body.message.conversationId);
-    const md = body.metadata || {};
-    const text = [md.interactiveId, md.buttonPayload, md.callbackData, md.postbackPayload, md.quickReplyPayload, body.message.text].filter((x) => typeof x === "string").join(" ");
     const result = await firewall.handleOwnerCommand({ text, source: "zernio" });
     if (result.txId) store.get(result.txId)?.processedWebhookIds.push(eventId);
   } catch (e) {

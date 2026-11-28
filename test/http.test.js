@@ -96,3 +96,21 @@ test("alert card renders locally as SVG and PNG", async () => {
   const png = Buffer.from(await (await fetch(`${base}/api/alert-card/${txId}.png`)).arrayBuffer());
   assert.equal(png.subarray(1, 4).toString(), "PNG");
 });
+
+test("Telegram reply test input { txId, replyText }: localhost only, interprets yes/no", async () => {
+  const { txId } = await (await post("/api/analyze", SCENARIOS.find((s) => s.id === "critical").input)).json();
+  assert.equal((await post("/api/webhooks/zernio", { txId, replyText: "yes" }, { "x-forwarded-for": "203.0.113.9" })).status, 403);
+  const no = await (await post("/api/webhooks/zernio", { txId, replyText: "no thanks" })).json();
+  assert.equal(no.should_post, false);
+  const s = await (await fetch(`${base}/api/tx-status/${txId}`)).json();
+  assert.equal(s.instagram_decision, "DECLINED");
+  assert.equal(s.instagram_url, null);
+
+  const { txId: t2 } = await (await post("/api/analyze", SCENARIOS.find((s) => s.id === "critical").input)).json();
+  const yes = await (await post("/api/webhooks/zernio", { txId: t2, replyText: "yes, note: reported twice" })).json();
+  assert.equal(yes.should_post, true);
+  assert.equal(yes.custom_note, "reported twice");
+  const s2 = await (await fetch(`${base}/api/tx-status/${t2}`)).json();
+  assert.equal(s2.instagram_decision, "APPROVED");
+  assert.equal(s2.status, "PUBLISHED");
+});

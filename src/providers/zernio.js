@@ -190,6 +190,52 @@ class ZernioSocialProvider {
   }
 }
 
+/**
+ * The Telegram group/channel connected to Zernio (ZERNIO_TELEGRAM_ACCOUNT_ID).
+ * Messages are published into the chat with posts.createPost; replies come back as message.received.
+ *
+ * interface GroupChannel { name; live; send(text) → { sent, simulated, postId, platformMessageId, error }; resolveMessageId(postId); isFromGroup(payload) }
+ */
+class ZernioTelegramGroupChannel {
+  constructor({ client, accountId }) {
+    this.name = "zernio-telegram-group";
+    this.live = true;
+    this.client = client;
+    this.accountId = accountId;
+  }
+
+  async send(text) {
+    try {
+      const resp = await this.client.posts.createPost({
+        body: {
+          content: escapeHtml(text),
+          platforms: [{ platform: "telegram", accountId: this.accountId, platformSpecificData: { parseMode: "HTML", disableWebPagePreview: true } }],
+          publishNow: true,
+        },
+      });
+      const post = extractPost(resp);
+      const tg = post?.platforms?.find((p) => p.platform === "telegram") ?? post?.platforms?.[0];
+      return { sent: true, simulated: false, postId: post?._id ?? post?.id ?? null, platformMessageId: tg?.platformPostId ?? null };
+    } catch (e) {
+      return { sent: false, simulated: false, error: zernioError(e) };
+    }
+  }
+
+  /** Telegram message id of a published alert (lets "reply to this message" bind to the tx). */
+  async resolveMessageId(postId) {
+    const post = extractPost(await this.client.posts.getPost({ path: { postId } }));
+    const tg = post?.platforms?.find((p) => p.platform === "telegram") ?? post?.platforms?.[0];
+    return tg?.platformPostId ?? null;
+  }
+
+  isFromGroup(payload) {
+    const a = payload.account || {};
+    return Boolean(this.accountId) && (a.id === this.accountId || a.accountId === this.accountId);
+  }
+}
+
+const escapeHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 function extractPost(resp) {
   const d = resp?.data ?? resp;
   return d?.post ?? d;
@@ -208,4 +254,4 @@ async function syncWebhook(client, { url, secret, name = "KaspaGuard", events })
   return { id: r?.data?.webhook?._id ?? r?.data?._id ?? null, created: true };
 }
 
-module.exports = { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, syncWebhook, ownerAlertText, zernioError };
+module.exports = { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, ZernioTelegramGroupChannel, syncWebhook, ownerAlertText, zernioError, escapeHtml };

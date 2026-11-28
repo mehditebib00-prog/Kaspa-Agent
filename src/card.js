@@ -73,7 +73,7 @@ function renderCardPng(card) {
 }
 
 /** Caption: factual language only ("flagged", "high-risk"), no accusations. */
-function fraudCaption({ riskScore, toAddress, reason }) {
+function fraudCaption({ riskScore, toAddress, reason, customNote }) {
   return [
     "🚨 KASPA FRAUD ALERT",
     "",
@@ -84,6 +84,7 @@ function fraudCaption({ riskScore, toAddress, reason }) {
     "",
     "Reason:",
     reason,
+    ...(customNote ? ["", "Owner note:", customNote] : []),
     "",
     "Transfer held before broadcast by KaspaGuard AI. Treat this address as high-risk until verified.",
     "",

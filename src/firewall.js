@@ -8,13 +8,16 @@ const { renderCardPng, fraudCaption } = require("./card");
 const { ownerAlertText, zernioError } = require("./providers/zernio");
 
 const COMMANDS = ["APPROVE", "FREEZE", "PUBLISH"];
+/** Potential fraud: risk ≥ 70 or a PENDING_2FA / BLOCK verdict. */
+const isFlagged = (tx) => tx.riskScore >= 70 || tx.originalDecision === "PENDING_2FA" || tx.originalDecision === "BLOCK";
 const round8 = (n) => Math.round(n * 1e8) / 1e8;
 const withTimeout = (p, ms, msg) => {
   let t;
   return Promise.race([p, new Promise((_, rej) => (t = setTimeout(() => rej(new Error(msg)), ms)))]).finally(() => clearTimeout(t));
 };
 
-function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
+// hooks: { onFlagged(tx), onInstagramUrl(tx, url), groupLive } — set by the Telegram fraud desk.
+function createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks = {} }) {
   // ── Analysis ──────────────────────────────────────────────────────────────
   async function analyze(input) {
     const tx = store.create(input);
@@ -67,9 +70,13 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
       });
       log.info("tx.analyzed", { txId: tx.txId, amountKas: tx.amountKas, decision: tx.decision, risk_score: tx.riskScore, status: tx.status });
 
-      if (tx.status === "AWAITING_OWNER" || tx.status === "BLOCKED") {
+      if (isFlagged(tx)) {
         // Alert in the background; give it a short head start so the response can report delivery.
-        await Promise.race([alertOwner(tx), new Promise((r) => setTimeout(r, 4000))]);
+        const tasks = [];
+        // Skip the simulated owner DM when the live Telegram group handles the conversation.
+        if (notifier.live || !hooks.groupLive) tasks.push(alertOwner(tx));
+        if (hooks.onFlagged) tasks.push(hooks.onFlagged(tx).catch((e) => log.error("group.alert.error", { txId: tx.txId, error: e.message })));
+        await Promise.race([Promise.all(tasks), new Promise((r) => setTimeout(r, 4000))]);
       }
       return tx;
     } catch (e) {
@@ -184,7 +191,7 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
     return { ok: true, txId: tx.txId, status: tx.status, decision: tx.decision, reply };
   }
 
-  async function publish(tx) {
+  async function publish(tx, { customNote = "", notifyOwner = true } = {}) {
     // Idempotency: never create a second post for the same transaction.
     if (tx.status === "PUBLISHED") {
       const reply = tx.instagram.url ? `Already published: ${tx.instagram.url}` : "Already published; the link will follow.";
@@ -200,7 +207,7 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
     store.transition(tx, "PUBLISHING", "INSTAGRAM_PUBLISH_STARTED");
     log.info("instagram.publish.attempt", { txId: tx.txId, provider: social.name });
     try {
-      const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: tx.reason, status: prior };
+      const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: tx.reason, status: prior, customNote };
       const r = await social.publishFraudAlert({
         caption: fraudCaption(card),
         png: social.live ? renderCardPng(card) : null,
@@ -208,7 +215,7 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
         fallbackImageUrl: config.zernio.alertBannerUrl,
       });
       store.transition(tx, "PUBLISHED", social.live ? "INSTAGRAM_PUBLISHED" : "INSTAGRAM_SIMULATED", {
-        instagram: { postId: r.postId, url: r.url, status: r.status, error: null, simulated: !social.live, mediaUrl: r.mediaUrl },
+        instagram: { postId: r.postId, url: r.url, status: r.status, error: null, simulated: !social.live, mediaUrl: r.mediaUrl, customNote: customNote || null },
       });
       log.info("instagram.publish.ok", { txId: tx.txId, postId: r.postId, simulated: !social.live });
       const reply = !social.live
@@ -216,15 +223,15 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
         : r.url
           ? `✅ Fraud alert published to Instagram!\n${r.url}`
           : "✅ Fraud alert published to Instagram! (link arriving shortly)";
-      await confirm(tx, reply);
-      if (social.live && !r.url && r.postId) pollPostUrl(tx);
+      if (notifyOwner) await confirm(tx, reply);
+      if (social.live && !r.url && r.postId) pollPostUrl(tx, notifyOwner);
       return { ok: true, txId: tx.txId, status: tx.status, instagram_url: tx.instagram.url, simulated: !social.live, reply };
     } catch (e) {
       const err = zernioError(e);
       store.transition(tx, "PUBLISH_FAILED", "INSTAGRAM_FAILED", { instagram: { ...tx.instagram, status: "FAILED", error: err } });
       log.error("instagram.publish.failed", { txId: tx.txId, error: err });
       const reply = `⚠️ Instagram publication failed for ${tx.txId}. You can retry with "PUBLISH ${tx.txId}".`;
-      await confirm(tx, reply);
+      if (notifyOwner) await confirm(tx, reply);
       return { ok: false, code: "PUBLISH_FAILED", txId: tx.txId, status: tx.status, error: err, reply };
     }
   }
@@ -236,14 +243,15 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
   }
 
   /** Instagram publishes asynchronously on Meta's side; resolve the permalink in the background. */
-  async function pollPostUrl(tx) {
+  async function pollPostUrl(tx, notifyOwner = true) {
     for (let i = 0; i < 15 && !tx.instagram.url; i++) {
       await new Promise((r) => setTimeout(r, 3000));
       try {
         const { url, status } = await social.getPostUrl(tx.instagram.postId);
         if (url) {
           store.touch(tx, "INSTAGRAM_URL_RESOLVED", { instagram: { ...tx.instagram, url, status: status || "published" } });
-          await confirm(tx, `🔗 ${tx.txId} community alert: ${url}`);
+          if (notifyOwner) await confirm(tx, `🔗 ${tx.txId} community alert: ${url}`);
+          await hooks.onInstagramUrl?.(tx, url);
           return;
         }
         if (status === "failed") {
@@ -262,13 +270,15 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social }) {
     if (!tx) return false;
     const ig = body.post.platforms?.find((p) => p.platform === "instagram");
     const url = ig?.publishedUrl ?? null;
+    const isNewUrl = Boolean(url && !tx.instagram.url);
     store.touch(tx, `WEBHOOK_${String(body.event).toUpperCase()}`, {
       instagram: { ...tx.instagram, url: url ?? tx.instagram.url, status: url ? "published" : ig?.error ? "failed" : body.post.status },
     });
+    if (isNewUrl) hooks.onInstagramUrl?.(tx, url);
     return true;
   }
 
-  return { analyze, handleOwnerCommand, parseCommand, resolveTarget, applyPostWebhook, publish };
+  return { analyze, handleOwnerCommand, parseCommand, resolveTarget, applyPostWebhook, publish, isFlagged, record };
 }
 
 module.exports = { createFirewall };

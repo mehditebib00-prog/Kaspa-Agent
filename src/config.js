@@ -50,6 +50,10 @@ const config = {
     ownerId: env("ZERNIO_OWNER_PHONE"),
     ownerConversationId: env("ZERNIO_OWNER_CONVERSATION_ID"),
     instagramAccountId: env("ZERNIO_INSTAGRAM_ACCOUNT_ID"),
+    // Telegram group/channel connected in Zernio: receives fraud alerts and the owner's Instagram decision.
+    telegramAccountId: env("ZERNIO_TELEGRAM_ACCOUNT_ID"),
+    // Optional comma-separated Telegram user ids/usernames allowed to decide. Empty = anyone in the group.
+    telegramAllowedSenders: env("TELEGRAM_ALLOWED_SENDERS").split(",").map((s) => s.trim()).filter(Boolean),
     webhookSecret: env("ZERNIO_WEBHOOK_SECRET"),
     alertBannerUrl: env("ALERT_BANNER_URL", "https://placehold.co/1080x1080/111827/ef4444.png?text=KASPA+FRAUD+ALERT"),
   },

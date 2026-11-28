@@ -66,6 +66,7 @@ function createStore() {
       ownerAlert: { sent: false, simulated: false, channel: null, error: null },
       instagram: { postId: null, url: null, status: null, error: null, simulated: false, mediaUrl: null },
       messages: [], // owner conversation transcript for this transaction (outbound + inbound)
+      instagramPrompt: null, // Telegram "post on Instagram?" decision: ASKED | APPROVED | DECLINED
       history: [{ at: now, event: "CREATED" }],
       processedWebhookIds: [],
       createdAt: now,

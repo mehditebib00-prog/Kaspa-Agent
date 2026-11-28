@@ -33,4 +33,20 @@ class SimulatedSocialProvider {
   }
 }
 
-module.exports = { SimulatedNotificationProvider, SimulatedSocialProvider };
+class SimulatedGroupChannel {
+  constructor() {
+    this.name = "simulated-telegram-group";
+    this.live = false;
+  }
+  async send() {
+    return { sent: false, simulated: true, postId: null, platformMessageId: null };
+  }
+  async resolveMessageId() {
+    return null;
+  }
+  isFromGroup() {
+    return false; // real webhook traffic never matches a simulated group
+  }
+}
+
+module.exports = { SimulatedNotificationProvider, SimulatedSocialProvider, SimulatedGroupChannel };
