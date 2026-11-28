@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KaspaGuard · AI Financial Firewall</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2 4 7v8c0 7.2 5.1 13.3 12 15 6.9-1.7 12-7.8 12-15V7L16 2Z" fill="currentColor" opacity=".18" />
+        <path d="M16 2 4 7v8c0 7.2 5.1 13.3 12 15 6.9-1.7 12-7.8 12-15V7L16 2Z" fill="none" stroke="currentColor" stroke-width="2" />
+        <path d="M11 16.5l3.5 3.5L21.5 13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <div>
+        <h1>KaspaGuard</h1>
+        <p>AI financial firewall for Kaspa wallets</p>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+  </header>
+
+  <main class="grid">
+    <!-- 1. Proposed transfer -->
+    <section class="card" id="transfer">
+      <div class="card-head">
+        <h2>Proposed transfer</h2>
+        <span class="muted small">Scored before it leaves the wallet</span>
+      </div>
+
+      <div class="presets" id="presets"></div>
+
+      <form id="form" autocomplete="off">
+        <label>From (your wallet)
+          <input name="fromAddress" spellcheck="false" />
+        </label>
+        <label>To
+          <input name="toAddress" spellcheck="false" />
+        </label>
+        <div class="row">
+          <label class="grow">Amount
+            <div class="suffix"><input name="amountKas" type="number" min="0" step="any" /><span>KAS</span></div>
+          </label>
+        </div>
+        <label><span>Your rule <span class="muted">(plain language)</span></span>
+          <textarea name="rule" rows="2"></textarea>
+        </label>
+        <label><span>Vault address <span class="muted">(for SPLIT)</span></span>
+          <input name="vaultAddress" spellcheck="false" />
+        </label>
+        <button type="submit" class="btn primary" id="analyzeBtn">
+          <span>Run firewall</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- 2. Verdict -->
+    <section class="card" id="verdictCard">
+      <div class="card-head">
+        <h2>Firewall verdict</h2>
+        <span class="muted small mono" id="verdictTx"></span>
+      </div>
+      <div id="verdict" class="verdict empty">
+        <div class="empty-state">
+          <p>Pick a scenario or enter a transfer, then run the firewall.</p>
+          <ol class="steps-preview">
+            <li>Kaspa on-chain lookup</li>
+            <li>Risk signals</li>
+            <li>AI / rules evaluation</li>
+            <li>Owner-rule safety floor</li>
+            <li>Verdict + owner alert</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Owner device -->
+    <section class="card" id="ownerCard">
+      <div class="card-head">
+        <h2>Owner's phone</h2>
+        <span class="muted small" id="channelLabel"></span>
+      </div>
+      <div class="phone">
+        <div class="phone-bar">
+          <span class="avatar">🛡</span>
+          <div>
+            <strong>KaspaGuard</strong>
+            <span class="muted small" id="phoneSub">security alerts</span>
+          </div>
+        </div>
+        <div class="chat" id="chat">
+          <p class="chat-empty">Alerts for PENDING 2FA and BLOCK decisions arrive here.</p>
+        </div>
+      </div>
+      <div class="ig" id="ig" hidden>
+        <div class="ig-head">
+          <span>Community alert · Instagram</span>
+          <span class="badge" id="igStatus"></span>
+        </div>
+        <img id="igCard" alt="Fraud alert card preview" />
+        <a id="igLink" target="_blank" rel="noreferrer" hidden>View post on Instagram →</a>
+      </div>
+    </section>
+
+    <!-- 4. Incident log -->
+    <section class="card wide">
+      <div class="card-head">
+        <h2>Incident log</h2>
+        <span class="muted small" id="logCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Tx</th><th>Amount</th><th>Recipient</th><th>Risk</th><th>Decision</th><th>Owner</th><th>Instagram</th></tr>
+          </thead>
+          <tbody id="log"><tr><td colspan="8" class="muted center">No transfers analyzed yet.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">Demo software · Kaspa mainnet data via api.kaspa.org · Not financial advice</footer>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -11,6 +11,8 @@
 require("dotenv").config();
 
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 const express = require("express");
 const cors = require("cors");
 const { Zernio } = require("@zernio/node");
@@ -54,6 +56,7 @@ const zernio = CONFIG.zernioKey ? new Zernio({ apiKey: CONFIG.zernioKey, timeout
 const txs = new Map();
 const seenWebhookEvents = new Set(); // Zernio may deliver duplicates; dedupe on event id
 let ownerConversationId = CONFIG.ownerConversationId || null;
+const publicLink = { url: null, webhookId: null, webhookStatus: "not started", lastEventAt: null, lastEvent: null };
 
 const now = () => new Date().toISOString();
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -206,7 +209,7 @@ function deterministicEvaluate(input, s) {
     why.push(`${Math.round(split * 100)}% is routed to your vault`);
   }
   const reason = why.length
-    ? `${capitalize(why.join(", and "))}. Decision: ${decision.replace("_", " ")}.`
+    ? `${capitalize(why.join(why.length > 2 ? ", " : " and ").replace(/, ([^,]*)$/, ", and $1"))}.`
     : "Transfer complies with your rule and shows no drainer or new-address risk.";
   return { risk_score: score, decision, split_ratio: split, reason };
 }
@@ -506,6 +509,42 @@ async function handleOwnerReply({ command, txId }) {
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "200kb", verify: (req, _res, buf) => (req.rawBody = buf) }));
+app.use(express.static(path.join(__dirname, "public")));
+
+/** True only for requests made on this machine, not relayed through a tunnel or proxy. */
+function isLocalRequest(req) {
+  const relayed = req.get("x-forwarded-for") || req.get("x-real-ip") || req.get("cf-connecting-ip") || req.get("forwarded");
+  const ip = req.socket.remoteAddress || "";
+  return !relayed && (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1");
+}
+
+const txSummary = (t) => ({
+  txId: t.txId,
+  amountKas: t.amountKas,
+  toAddress: t.toAddress,
+  fromAddress: t.fromAddress,
+  rule: t.rule,
+  risk_score: t.risk_score,
+  decision: t.decision,
+  original_decision: t.original_decision,
+  split_ratio: t.split_ratio,
+  split: t.split,
+  reason: t.reason,
+  engine: t.engine,
+  safety_floor_applied: t.safety_floor_applied,
+  onChainContext: t.onChainContext,
+  whatsapp_sent: t.whatsapp_sent,
+  whatsapp_error: t.whatsapp_error ?? null,
+  instagram_url: t.instagram_url,
+  instagram_status: t.instagram_status,
+  history: t.history,
+  created_at: t.created_at,
+  updated_at: t.updated_at,
+});
+
+app.get("/api/txs", (_req, res) => {
+  res.json({ txs: [...txs.values()].reverse().slice(0, 30).map(txSummary) });
+});
 
 app.get("/api/health", (_req, res) => {
   res.json({
@@ -515,6 +554,7 @@ app.get("/api/health", (_req, res) => {
     messaging: { platform: CONFIG.msgPlatform, accountConfigured: Boolean(CONFIG.msgAccountId), ownerConfigured: Boolean(CONFIG.ownerId), ownerConversationKnown: Boolean(ownerConversationId) },
     instagramConfigured: Boolean(CONFIG.instagramAccountId),
     webhookSignatureCheck: Boolean(CONFIG.webhookSecret),
+    webhook: publicLink,
     transactions: txs.size,
   });
 });
@@ -574,7 +614,7 @@ app.post("/api/analyze", async (req, res) => {
     log(`[analyze] ${txId} ${amountKas} KAS → ${tx.decision} ${tx.risk_score}/100 (${tx.engine})`);
 
     if (tx.decision === "PENDING_2FA" || tx.decision === "BLOCK") {
-      const text = `🚨 KaspaGuard Alert [${txId}]: Attempt to send ${amountKas} KAS to ${input.toAddress}. Risk: ${tx.risk_score}/100. Reason: ${tx.reason}. Reply APPROVE to unlock, FREEZE to lock, or PUBLISH to warn the community on Instagram.`;
+      const text = `🚨 KaspaGuard Alert [${txId}]: Attempt to send ${amountKas} KAS to ${input.toAddress}. Risk: ${tx.risk_score}/100. Reason: ${tx.reason.replace(/.$/, "")}. Reply APPROVE to unlock, FREEZE to lock, or PUBLISH to warn the community on Instagram.`;
       // Async: the alert keeps going in the background; we wait briefly so the response can report it.
       const sending = sendOwnerMessage(text, alertButtons(txId)).then((r) => {
         updateTx(tx, { whatsapp_sent: r.sent, whatsapp_error: r.error ?? null }, r.sent ? "OWNER_ALERTED" : "OWNER_ALERT_FAILED");
@@ -642,6 +682,8 @@ app.post("/api/webhooks/zernio", async (req, res) => {
   // Manual test payload: { txId, reply }
   if (typeof body.reply === "string" && !body.event) {
     if (!CONFIG.allowManualReplies) return res.status(403).json({ error: "Manual replies disabled" });
+    // Simulated owner replies are a local demo tool; never accept them through the public tunnel.
+    if (!isLocalRequest(req)) return res.status(403).json({ error: "Manual replies are only accepted from localhost" });
     const parsed = parseCommand(body.reply);
     const result = await handleOwnerReply({ command: parsed.command, txId: body.txId || parsed.txId });
     return res.status(result.ok ? 200 : 400).json({ source: "manual", ...result });
@@ -657,6 +699,20 @@ app.post("/api/webhooks/zernio", async (req, res) => {
     if (eventId) {
       if (seenWebhookEvents.has(eventId)) return;
       seenWebhookEvents.add(eventId);
+    }
+    publicLink.lastEventAt = now();
+    publicLink.lastEvent = body.event || req.get("x-zernio-event") || "unknown";
+    log(`[webhook] event ${publicLink.lastEvent}`);
+
+    // Instagram publish result pushed by Zernio: attach the permalink to the incident.
+    if (body.event === "post.published" || body.event === "post.failed" || body.event === "post.partial") {
+      const tx = [...txs.values()].find((t) => t.instagram_post_id && t.instagram_post_id === body.post?.id);
+      if (tx) {
+        const ig = body.post.platforms?.find((p) => p.platform === "instagram");
+        const url = ig?.publishedUrl ?? null;
+        updateTx(tx, { instagram_url: url ?? tx.instagram_url, instagram_status: url ? "published" : ig?.error ? `failed: ${ig.error}` : body.post.status }, `WEBHOOK_${body.event.toUpperCase()}`);
+      }
+      return;
     }
     if (body.event !== "message.received" || body.message?.direction === "outgoing") return;
     if (!isFromOwner(body)) {
@@ -724,9 +780,73 @@ function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Public mode (`node server.js --public`): tunnel + Zernio webhook auto-setup
+// ─────────────────────────────────────────────────────────────────────────────
+const WEBHOOK_NAME = "KaspaGuard";
+const WEBHOOK_EVENTS = ["message.received", "post.published", "post.failed", "post.partial"];
+
+/** Write/replace KEY=value in .env so a generated secret survives restarts. */
+function persistEnv(key, value) {
+  const file = path.join(__dirname, ".env");
+  let text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const line = `${key}=${value}`;
+  text = new RegExp(`^${key}=.*$`, "m").test(text) ? text.replace(new RegExp(`^${key}=.*$`, "m"), line) : `${text.replace(/\n?$/, "\n")}${line}\n`;
+  fs.writeFileSync(file, text);
+}
+
+async function syncZernioWebhook(baseUrl) {
+  if (!zernio) throw new Error("ZERNIO_API_KEY not set");
+  if (!CONFIG.webhookSecret) {
+    CONFIG.webhookSecret = crypto.randomBytes(24).toString("hex");
+    persistEnv("ZERNIO_WEBHOOK_SECRET", CONFIG.webhookSecret);
+    log("[webhook] generated ZERNIO_WEBHOOK_SECRET and saved it to .env");
+  }
+  const url = `${baseUrl}/api/webhooks/zernio`;
+  const list = await zernio.webhooks.getWebhookSettings({});
+  const existing = (list?.data?.webhooks ?? []).find((w) => w.name === WEBHOOK_NAME);
+  let id;
+  if (existing) {
+    id = existing._id;
+    await zernio.webhooks.updateWebhookSettings({ body: { _id: id, url, secret: CONFIG.webhookSecret, events: WEBHOOK_EVENTS, isActive: true } });
+    log(`[webhook] updated Zernio webhook ${id} → ${url}`);
+  } else {
+    const r = await zernio.webhooks.createWebhookSettings({ body: { name: WEBHOOK_NAME, url, secret: CONFIG.webhookSecret, events: WEBHOOK_EVENTS, isActive: true } });
+    id = r?.data?.webhook?._id ?? r?.data?._id ?? null;
+    log(`[webhook] created Zernio webhook ${id ?? "(id not returned)"} → ${url}`);
+  }
+  Object.assign(publicLink, { url, webhookId: id, webhookStatus: "active" });
+  return id;
+}
+
+async function goPublic() {
+  const localtunnel = require("localtunnel");
+  publicLink.webhookStatus = "opening tunnel";
+  const tunnel = await localtunnel({ port: CONFIG.port, subdomain: env("TUNNEL_SUBDOMAIN") || undefined });
+  log(`[tunnel] public URL ${tunnel.url}`);
+  tunnel.on("close", () => {
+    publicLink.webhookStatus = "tunnel closed";
+    log("[tunnel] closed");
+  });
+  tunnel.on("error", (e) => log(`[tunnel] error: ${e.message}`));
+  try {
+    const id = await syncZernioWebhook(tunnel.url);
+    if (id) {
+      await zernio.webhooks.testWebhook({ body: { webhookId: id } }).then(
+        () => log("[webhook] test event requested from Zernio"),
+        (e) => log(`[webhook] test request failed: ${zernioError(e)}`),
+      );
+    }
+  } catch (e) {
+    publicLink.webhookStatus = `sync failed: ${zernioError(e)}`;
+    log(`[webhook] sync failed: ${zernioError(e)}`);
+  }
+}
+
 app.listen(CONFIG.port, () => {
-  log(`KaspaGuard listening on http://localhost:${CONFIG.port}`);
+  log(`KaspaGuard listening on http://localhost:${CONFIG.port}  (dashboard: /)`);
   log(`engine=${pickEngine()} zernio=${Boolean(zernio)} messaging=${CONFIG.msgPlatform}:${CONFIG.msgAccountId ? "on" : "off"} instagram=${CONFIG.instagramAccountId ? "on" : "off"}`);
-  if (!CONFIG.webhookSecret) log("⚠ ZERNIO_WEBHOOK_SECRET not set — webhook signatures are NOT verified");
-  if (CONFIG.allowManualReplies) log("⚠ ALLOW_MANUAL_REPLIES=true — anyone who can reach this server can simulate owner replies (demo only)");
+  if (CONFIG.allowManualReplies) log("ℹ simulated owner replies enabled for localhost only");
+  if (process.argv.includes("--public") || env("PUBLIC_TUNNEL") === "true") goPublic();
+  else if (!CONFIG.webhookSecret) log("⚠ ZERNIO_WEBHOOK_SECRET not set — webhook signatures are NOT verified (run with --public to set up)");
 });

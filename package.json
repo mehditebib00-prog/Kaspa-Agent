@@ -5,7 +5,8 @@
   "description": "KaspaGuard — real-time AI financial firewall for Kaspa",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "public": "node server.js --public"
   },
   "engines": {
     "node": ">=18"
@@ -16,6 +17,7 @@
     "@zernio/node": "0.2.1881",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "localtunnel": "2.0.2"
   }
 }
