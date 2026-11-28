@@ -447,7 +447,7 @@ async function syncPublicWebhook(tunnelUrl) {
       log.info("webhook.secret.generated", { savedTo: ".env" });
     }
     const url = `${tunnel.url}/api/webhooks/zernio`;
-    const { id, created } = await syncWebhook(zernio, { url, secret: config.zernio.webhookSecret, events: ["message.received", "post.published", "post.failed", "post.partial"] });
+    const { id, created } = await syncWebhook(zernio, { url, secret: config.zernio.webhookSecret, name: config.webhookName, events: ["message.received", "post.published", "post.failed", "post.partial"] });
     Object.assign(publicLink, { url, webhookId: id, webhookStatus: "active" });
     log.info(created ? "webhook.created" : "webhook.updated", { id, url });
     if (id) await zernio.webhooks.testWebhook({ body: { webhookId: id } }).catch((e) => log.warn("webhook.test.failed", { error: zernioError(e) }));

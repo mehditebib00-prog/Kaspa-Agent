@@ -78,6 +78,10 @@ const config = {
   // Mainnet explorer link for broadcast transactions (testnet transactions get no link).
   explorerTxUrl: env("KASPA_EXPLORER_TX_URL", "https://explorer.kaspa.org/txs/"),
 
+  // Zernio webhook name for `npm run public`. Per machine by default, so two PCs sharing one
+  // Zernio account never re-point each other's webhook.
+  webhookName: env("WEBHOOK_NAME") || `KaspaGuard-${require("node:os").hostname()}`.replace(/[^\w.-]/g, "-").slice(0, 60),
+
   publicTunnel: bool("PUBLIC_TUNNEL", false),
   tunnelSubdomain: env("TUNNEL_SUBDOMAIN"),
 };

@@ -32,10 +32,34 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
   }
 
   /** simulateOnly: replies typed in the dashboard/test input never post into the real Telegram group. */
+  // Telegram message ids of everything THIS instance posted (→ txId or null), so a reply that
+  // quotes someone else's message (e.g. another KaspaGuard instance in the same group) is ignored.
+  const ownMessages = new Map();
+  let resolving = 0;
+  async function trackOwnMessage(postId, txId) {
+    resolving++;
+    try {
+      for (let i = 0; i < 8; i++) {
+        await new Promise((res) => setTimeout(res, 1500));
+        const id = await group.resolveMessageId(postId).catch(() => null);
+        if (id) {
+          ownMessages.set(String(id), txId);
+          const tx = txId && store.get(txId);
+          if (tx?.instagramPrompt?.alertPostId === postId) tx.instagramPrompt.alertMessageId = String(id);
+          return;
+        }
+      }
+    } finally {
+      resolving--;
+    }
+  }
+
   async function post(tx, text, kind, { simulateOnly = false } = {}) {
     const r = simulateOnly ? { sent: false, simulated: true } : await group.send(text);
     if (tx) record(tx, "out", text, { kind, simulated: r.simulated, delivered: r.sent });
     if (!r.sent && !r.simulated) log.warn("group.send.failed", { txId: tx?.txId, error: r.error });
+    if (r.sent && r.platformMessageId) ownMessages.set(String(r.platformMessageId), tx?.txId ?? null);
+    else if (r.sent && r.postId) trackOwnMessage(r.postId, tx?.txId ?? null);
     return r;
   }
 
@@ -53,20 +77,8 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     store.touch(tx, r.sent ? "GROUP_ALERT_SENT" : r.simulated ? "GROUP_ALERT_SIMULATED" : "GROUP_ALERT_FAILED");
     log.info(r.sent ? "group.alert.sent" : r.simulated ? "group.alert.simulated" : "group.alert.failed", { txId: tx.txId, postId: r.postId });
     // Telegram assigns the message id on publish; resolve it in the background for reply binding.
-    if (r.sent && r.postId && !r.platformMessageId) resolveMessageId(tx);
+    // (the Telegram message id is resolved in the background by post(), for reply binding)
     return r;
-  }
-
-  async function resolveMessageId(tx) {
-    for (let i = 0; i < 6 && !tx.instagramPrompt.alertMessageId; i++) {
-      await new Promise((res) => setTimeout(res, 2000));
-      try {
-        const id = await group.resolveMessageId(tx.instagramPrompt.alertPostId);
-        if (id) tx.instagramPrompt.alertMessageId = String(id);
-      } catch (e) {
-        log.warn("group.resolve_message_id.failed", { txId: tx.txId, error: e.message });
-      }
-    }
   }
 
   /** Hook: the Instagram permalink arrived after publishing. */
@@ -89,8 +101,16 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
       return { tx };
     }
     if (quotedMessageId) {
-      const tx = store.list().find((t) => t.instagramPrompt?.alertMessageId && String(t.instagramPrompt.alertMessageId) === String(quotedMessageId));
+      const q = String(quotedMessageId);
+      const tx = store.list().find((t) => t.instagramPrompt?.alertMessageId && String(t.instagramPrompt.alertMessageId) === q);
       if (tx) return { tx };
+      if (ownMessages.has(q)) {
+        const owner = ownMessages.get(q) && store.get(ownMessages.get(q));
+        if (owner?.instagramPrompt) return { tx: owner };
+      } else if (resolving === 0) {
+        // A reply to a message this instance never posted (another KaspaGuard, or another person).
+        return { ignore: true };
+      }
     }
     let open = store.list().filter((t) => t.instagramPrompt?.status === PENDING);
     // Nothing pending: a reply may be a change of mind on the most recent declined alert.
@@ -111,9 +131,17 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     if (!replyText) return { ok: false, code: "EMPTY_REPLY", reply: "Empty reply." };
     const explicitId = txId || replyText.match(/\btx_\d{5}\b/i)?.[0]?.toLowerCase() || null;
     const target = resolveTarget({ txId: explicitId, quotedMessageId });
+    if (target.ignore) {
+      log.info("group.reply.ignored", { reason: "quotes a message this instance did not post", source });
+      return { ok: false, code: "NOT_FOR_THIS_INSTANCE", ignored: true, reply: "" };
+    }
     if (!target.tx) {
-      await post(null, target.reply, "group-info", opts);
-      return { ok: false, code: target.error, reply: target.reply };
+      // In a shared group, "nothing open" / "unknown id" usually means the message is for someone
+      // else (another instance or a normal conversation): stay silent on real Telegram traffic.
+      const silent = source !== "simulated" && (target.error === "NO_OPEN_ALERT" || target.error === "UNKNOWN_TX");
+      if (silent) log.info("group.reply.ignored", { reason: target.error, source });
+      else await post(null, target.reply, "group-info", opts);
+      return { ok: false, code: target.error, ignored: silent, reply: silent ? "" : target.reply };
     }
     const tx = target.tx;
     record(tx, "in", replyText, { source, sender: sender?.username || sender?.name || sender?.id || null });

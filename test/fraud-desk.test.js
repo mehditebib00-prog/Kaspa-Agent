@@ -270,3 +270,39 @@ test("after a no, a later clear yes still publishes (changed mind)", async () =>
   const stillNo = await desk.handleReply({ text: "no", txId: tx.txId, source: "telegram-inbox" });
   assert.equal(stillNo.duplicate, true);
 });
+
+test("shared Telegram group: replies meant for another instance are ignored silently", async () => {
+  const { firewall, desk, groupMsgs, posts } = setup();
+  const tx = await firewall.analyze(scenario("critical"));
+  const before = groupMsgs.length;
+  // Quotes a message this instance never posted (e.g. another PC's alert) → ignored, nothing posted.
+  const other = await desk.handleReply({ text: "yes", quotedMessageId: "999999", source: "telegram-inbox" });
+  assert.equal(other.ignored, true);
+  assert.equal(groupMsgs.length, before);
+  assert.equal(posts.length, 0);
+  assert.equal(tx.instagramPrompt.status, "ASKED");
+  // An id this instance doesn't know → silent on real Telegram traffic.
+  const unknown = await desk.handleReply({ text: "yes tx_00000", source: "telegram-inbox" });
+  assert.equal(unknown.ignored, true);
+  assert.equal(groupMsgs.length, before);
+});
+
+test("shared Telegram group: quoting our own clarification binds to the right alert", async () => {
+  const { firewall, desk, groupMsgs, posts } = setup();
+  const tx = await firewall.analyze(scenario("critical"));
+  await desk.handleReply({ text: "hmm?", source: "telegram-inbox" }); // bot asks again → our message
+  const clarifyId = String(1000 + groupMsgs.length - 1); // fake group numbers messages sequentially
+  const r = await desk.handleReply({ text: "yes", quotedMessageId: clarifyId, source: "telegram-inbox" });
+  assert.equal(r.txId, tx.txId);
+  assert.equal(posts.length, 1);
+});
+
+test("no open alert: silent for Telegram traffic, explained for the dashboard simulator", async () => {
+  const { desk, groupMsgs } = setup();
+  const tg = await desk.handleReply({ text: "hello everyone", source: "telegram-inbox" });
+  assert.equal(tg.ignored, true);
+  assert.equal(groupMsgs.length, 0);
+  const sim = await desk.handleReply({ text: "yes", source: "simulated" });
+  assert.equal(sim.code, "NO_OPEN_ALERT");
+  assert.ok(sim.reply.length > 0);
+});
