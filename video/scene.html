@@ -1,0 +1,380 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>KaspaGuard explainer</title>
+<style>html,body{margin:0;background:#07090d}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// ─────────────────────────────────────────────────────────────────────────────
+// KaspaGuard 1-minute explainer: canvas scenes synced to the narration timeline.
+// record.js injects { scenes:[{id,text,dur,wav}], images:{dashboard,wallet,card} }.
+// ─────────────────────────────────────────────────────────────────────────────
+const W = 1920, H = 1080;
+const cv = document.getElementById("c");
+const g = cv.getContext("2d");
+const C = { bg: "#07090d", panel: "#0e131a", panel2: "#141b24", line: "#1e2732", ink: "#e8eef4", ink2: "#9fb0c0", ink3: "#64748b", kas: "#49eacb", allow: "#22c55e", split: "#38bdf8", twofa: "#f59e0b", block: "#ef4444" };
+const FONT = '"Segoe UI", "Inter", Arial, sans-serif';
+const MONO = '"Cascadia Mono", Consolas, monospace';
+
+// ── easing / helpers ─────────────────────────────────────────────────────────
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const easeInOut = (x) => (x = clamp(x), x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const prog = (u, start, len) => ease((u - start) / len);
+
+function rr(x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+function panel(x, y, w, h, { fill = C.panel, stroke = C.line, r = 22, glow = null, lw = 2, alpha = 1 } = {}) {
+  g.save();
+  g.globalAlpha *= alpha;
+  if (glow) { g.shadowColor = glow; g.shadowBlur = 40; }
+  rr(x, y, w, h, r);
+  g.fillStyle = fill;
+  g.fill();
+  g.shadowBlur = 0;
+  g.lineWidth = lw;
+  g.strokeStyle = stroke;
+  g.stroke();
+  g.restore();
+}
+function text(t, x, y, { size = 40, color = C.ink, weight = 600, align = "left", font = FONT, alpha = 1, spacing = 0 } = {}) {
+  g.save();
+  g.globalAlpha *= alpha;
+  g.fillStyle = color;
+  g.font = `${weight} ${size}px ${font}`;
+  g.textAlign = align;
+  g.textBaseline = "alphabetic";
+  if (spacing) g.letterSpacing = `${spacing}px`;
+  g.fillText(t, x, y);
+  g.restore();
+}
+function wrapLines(t, maxW, size, weight = 500) {
+  g.font = `${weight} ${size}px ${FONT}`;
+  const words = t.split(" ");
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    const test = line ? line + " " + w : w;
+    if (g.measureText(test).width > maxW && line) { lines.push(line); line = w; } else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+function shield(cx, cy, s, color = C.kas, alpha = 1) {
+  g.save();
+  g.globalAlpha *= alpha;
+  g.translate(cx - 16 * s, cy - 16 * s);
+  g.scale(s, s);
+  const p = new Path2D("M16 2 4 7v8c0 7.2 5.1 13.3 12 15 6.9-1.7 12-7.8 12-15V7L16 2Z");
+  g.fillStyle = color + "33";
+  g.fill(p);
+  g.lineWidth = 2;
+  g.strokeStyle = color;
+  g.stroke(p);
+  g.lineWidth = 2.6;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.beginPath();
+  g.moveTo(11, 16.5); g.lineTo(14.5, 20); g.lineTo(21.5, 13);
+  g.stroke();
+  g.restore();
+}
+function pill(label, x, y, color, { size = 34, alpha = 1, w = null } = {}) {
+  g.save();
+  g.globalAlpha *= alpha;
+  g.font = `800 ${size}px ${FONT}`;
+  const tw = w ?? g.measureText(label).width + size * 1.4;
+  panel(x - tw / 2, y - size * 0.95, tw, size * 1.7, { fill: color + "1f", stroke: color, r: 14, lw: 3 });
+  text(label, x, y + size * 0.15, { size, color, weight: 800, align: "center", spacing: 2 });
+  g.restore();
+}
+function img(im, x, y, w, h, { alpha = 1, r = 18 } = {}) {
+  if (!im) return;
+  g.save();
+  g.globalAlpha *= alpha;
+  g.shadowColor = "rgba(0,0,0,.6)";
+  g.shadowBlur = 50;
+  rr(x, y, w, h, r);
+  g.fillStyle = C.panel;
+  g.fill();
+  g.shadowBlur = 0;
+  rr(x, y, w, h, r);
+  g.clip();
+  // cover-fit from the top of the image
+  const s = Math.max(w / im.width, h / im.height);
+  g.drawImage(im, x, y, im.width * s, im.height * s);
+  g.restore();
+  g.save();
+  g.globalAlpha *= alpha;
+  rr(x, y, w, h, r);
+  g.lineWidth = 2;
+  g.strokeStyle = C.line;
+  g.stroke();
+  g.restore();
+}
+function gauge(cx, cy, r, pct, color, label, sub, alpha = 1) {
+  g.save();
+  g.globalAlpha *= alpha;
+  g.lineWidth = 26;
+  g.lineCap = "round";
+  g.strokeStyle = C.line;
+  g.beginPath(); g.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 2.25); g.stroke();
+  g.strokeStyle = color;
+  g.shadowColor = color; g.shadowBlur = 25;
+  g.beginPath(); g.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 0.75 + Math.PI * 1.5 * (pct / 100)); g.stroke();
+  g.shadowBlur = 0;
+  text(`${Math.round(pct)}%`, cx, cy + 30, { size: 96, color, weight: 900, align: "center" });
+  text("FRAUD ESTIMATE", cx, cy + 78, { size: 22, color: C.ink3, weight: 700, align: "center", spacing: 4 });
+  text(label, cx, cy + r + 70, { size: 38, weight: 800, align: "center" });
+  text(sub, cx, cy + r + 116, { size: 28, color: C.ink2, weight: 500, align: "center" });
+  g.restore();
+}
+function arrow(x1, y, x2, color, a = 1) {
+  g.save();
+  g.globalAlpha *= a;
+  g.strokeStyle = color; g.fillStyle = color; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(x1, y); g.lineTo(x2 - 16, y); g.stroke();
+  g.beginPath(); g.moveTo(x2, y); g.lineTo(x2 - 20, y - 12); g.lineTo(x2 - 20, y + 12); g.closePath(); g.fill();
+  g.restore();
+}
+function bubble(lines, x, y, w, { mine = false, alpha = 1, size = 30, color = null } = {}) {
+  const lh = size * 1.35;
+  const h = lines.length * lh + 40;
+  g.save();
+  g.globalAlpha *= alpha;
+  panel(x, y, w, h, { fill: mine ? "#134e44" : "#1c2a33", stroke: mine ? "#1f6b5d" : "#263642", r: 22 });
+  lines.forEach((l, i) => text(l, x + 26, y + 20 + size * 0.98 + i * lh, { size, weight: i === 0 && !mine ? 700 : 500, color: i === 0 && color ? color : C.ink }));
+  g.restore();
+  return h;
+}
+
+// ── background, brand, subtitles ────────────────────────────────────────────
+function background(t) {
+  g.fillStyle = C.bg;
+  g.fillRect(0, 0, W, H);
+  const a = g.createRadialGradient(1500 + Math.sin(t / 5) * 120, -100, 50, 1500, -100, 1100);
+  a.addColorStop(0, "rgba(73,234,203,.13)"); a.addColorStop(1, "rgba(73,234,203,0)");
+  g.fillStyle = a; g.fillRect(0, 0, W, H);
+  const b = g.createRadialGradient(200, 1200, 50, 200, 1200, 1000);
+  b.addColorStop(0, "rgba(239,68,68,.08)"); b.addColorStop(1, "rgba(239,68,68,0)");
+  g.fillStyle = b; g.fillRect(0, 0, W, H);
+  // subtle grid
+  g.save(); g.globalAlpha = 0.05; g.strokeStyle = C.kas; g.lineWidth = 1;
+  for (let x = (t * 12) % 80; x < W; x += 80) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  for (let y = 0; y < H; y += 80) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  g.restore();
+}
+function brand(alpha) {
+  if (alpha <= 0) return;
+  shield(92, 74, 1.5, C.kas, alpha);
+  text("KASPAGUARD", 140, 70, { size: 30, weight: 900, spacing: 6, alpha });
+  text("AI FINANCIAL FIREWALL", 141, 98, { size: 16, weight: 800, color: C.kas, spacing: 5, alpha });
+  text("Kaspa Testnet demo", W - 70, 82, { size: 22, color: C.ink3, weight: 600, align: "right", alpha });
+}
+function subtitles(t, scene) {
+  if (!scene) return;
+  const u = t - scene.start;
+  const a = clamp(u / 0.3) * clamp((scene.dur + 0.15 - u) / 0.3);
+  const lines = wrapLines(scene.text, 1500, 36, 500);
+  const h = lines.length * 50 + 34;
+  g.save();
+  g.globalAlpha = a;
+  rr(W / 2 - 820, H - 60 - h, 1640, h, 18);
+  g.fillStyle = "rgba(5,7,10,.82)";
+  g.fill();
+  lines.forEach((l, i) => text(l, W / 2, H - 60 - h + 54 + i * 50, { size: 36, weight: 500, align: "center", color: "#f1f5f9" }));
+  g.restore();
+}
+
+// ── scenes (u = seconds into the scene, d = scene duration) ─────────────────
+const scenes = {
+  s1(u, d) {
+    const a = prog(u, 0, 0.6);
+    text("Crypto payments are final.", W / 2, 300, { size: 92, weight: 900, align: "center", alpha: a });
+    // wallet balance draining
+    const p = easeInOut((u - 1.6) / 3.2);
+    const bal = Math.round(10000 * (1 - p));
+    const x = 460, y = 420, w = 1000, h = 260;
+    panel(x, y, w, h, { glow: p > 0.05 ? "rgba(239,68,68,.35)" : null, stroke: p > 0.05 ? C.block : C.line, lw: 3 });
+    text("YOUR WALLET", x + 50, y + 70, { size: 26, color: C.ink3, weight: 700, spacing: 4, alpha: a });
+    text(`${bal.toLocaleString("en-US")} KAS`, x + 50, y + 165, { size: 96, weight: 900, color: p > 0.05 ? C.block : C.ink, alpha: a });
+    rr(x + 50, y + 200, w - 100, 22, 11); g.fillStyle = C.line; g.fill();
+    rr(x + 50, y + 200, Math.max(0, (w - 100) * (1 - p)), 22, 11); g.fillStyle = p > 0.05 ? C.block : C.kas; g.fill();
+    if (u > 1.8) text("→ unknown address  kaspa:qz7…drain", x + w - 50, y + 70, { size: 28, color: C.block, weight: 700, align: "right", font: MONO, alpha: prog(u, 1.8, 0.4) });
+    text("There is no undo.", W / 2, 800, { size: 64, weight: 800, align: "center", color: C.block, alpha: prog(u, 5.0, 0.6) });
+  },
+  s2(u, d) {
+    const a = prog(u, 0, 0.7);
+    shield(W / 2, 250, 5.2 * (0.8 + 0.2 * a), C.kas, a);
+    text("KASPAGUARD", W / 2, 470, { size: 104, weight: 900, align: "center", spacing: 14, alpha: a });
+    text("Pre-transaction AI firewall for Kaspa payments", W / 2, 540, { size: 40, weight: 600, align: "center", color: C.kas, alpha: prog(u, 0.6, 0.6) });
+    // payment → KaspaGuard → sign & broadcast
+    const steps = [["Payment", C.ink2], ["KaspaGuard check", C.kas], ["Sign & broadcast", C.ink2]];
+    steps.forEach(([label, col], i) => {
+      const al = prog(u, 1.6 + i * 0.6, 0.5);
+      const cx = 460 + i * 500;
+      panel(cx - 200, 640, 400, 120, { stroke: col, glow: i === 1 ? "rgba(73,234,203,.35)" : null, lw: i === 1 ? 4 : 2, fill: i === 1 ? "#0f2a27" : C.panel });
+      text(label, cx, 714, { size: 38, weight: 800, align: "center", color: i === 1 ? C.kas : C.ink, alpha: al });
+      if (i < 2) arrow(cx + 210, 700, cx + 290, C.ink3, prog(u, 2.0 + i * 0.6, 0.4));
+    });
+    text("checks BEFORE you sign, not after", W / 2, 840, { size: 34, weight: 700, align: "center", color: C.twofa, alpha: prog(u, 3.8, 0.5) });
+  },
+  s3(u, d) {
+    const boxes = ["Transaction", "Kaspa on-chain data", "Security rules", "Groq AI analysis", "Decision"];
+    const lit = Math.floor((u - 0.3) / 1.1);
+    text("How every payment is decided", W / 2, 230, { size: 60, weight: 900, align: "center", alpha: prog(u, 0, 0.5) });
+    boxes.forEach((b, i) => {
+      const x = 140 + i * 336, y = 330;
+      const on = i <= lit;
+      const al = prog(u, 0.2 + i * 0.15, 0.4);
+      panel(x, y, 290, 150, { stroke: on ? C.kas : C.line, glow: i === lit ? "rgba(73,234,203,.4)" : null, lw: on ? 3 : 2, fill: on ? "#0f2a27" : C.panel });
+      const lines = wrapLines(b, 250, 34, 800);
+      lines.forEach((l, k) => text(l, x + 145, y + 85 - (lines.length - 1) * 20 + k * 42, { size: 34, weight: 800, align: "center", color: on ? C.ink : C.ink3, alpha: al }));
+      if (i < 4) arrow(x + 296, y + 75, x + 332, on ? C.kas : C.line, al);
+    });
+    const decisions = [["ALLOW", C.allow, "safe"], ["SPLIT", C.split, "savings"], ["PENDING 2FA", C.twofa, "ask owner"], ["BLOCK", C.block, "drainer"]];
+    decisions.forEach(([l, col, sub], i) => {
+      const al = prog(u, 5.6 + i * 0.55, 0.45);
+      const cx = 330 + i * 420;
+      pill(l, cx, 650, col, { size: 46, alpha: al, w: 360 });
+      text(sub, cx, 740, { size: 30, color: C.ink2, weight: 600, align: "center", alpha: al });
+    });
+  },
+  s4(u, d) {
+    text("Recipient fraud score", W / 2, 210, { size: 60, weight: 900, align: "center", alpha: prog(u, 0, 0.5) });
+    text("from real on-chain behavior", W / 2, 262, { size: 32, color: C.ink2, weight: 600, align: "center", alpha: prog(u, 0.3, 0.5) });
+    const p1 = 2 * prog(u, 0.6, 1.4), p2 = 95 * prog(u, 1.6, 2.2);
+    gauge(560, 520, 170, p1, C.allow, "Known merchant", "842 transactions · holds funds", prog(u, 0.4, 0.5));
+    gauge(1360, 520, 170, p2, C.block, "Brand-new drainer wallet", "", prog(u, 1.4, 0.5));
+    const sigs = ["▲ forwards 98% within minutes", "▲ first seen today", "▲ collects from many, sends to one"];
+    sigs.forEach((s, i) => text(s, 1360, 775 + i * 40, { size: 28, color: "#fca5a5", weight: 600, align: "center", alpha: prog(u, 3.6 + i * 0.6, 0.4) }));
+  },
+  s5(u, d, im) {
+    text("Held → owner decides on Telegram", 140, 220, { size: 52, weight: 900, alpha: prog(u, 0, 0.5) });
+    // phone
+    panel(140, 270, 860, 560, { fill: "#0b141a", stroke: "#2a3542", r: 36 });
+    text("KaspaGuard · Telegram", 190, 330, { size: 28, weight: 800, color: C.kas, alpha: prog(u, 0.2, 0.4) });
+    let y = 360;
+    const a1 = prog(u, 0.6, 0.5);
+    y += bubble(["⚠️ Possible fraud: tx_80476", "Risk 95/100 · BLOCKED before broadcast", "Post a fraud warning on Instagram?"], 180, y, 720, { alpha: a1, color: C.twofa }) + 22;
+    const a2 = prog(u, 2.6, 0.5);
+    if (u > 2.4) y += bubble(["yes, note: reported by several users"], 360, y, 600, { mine: true, alpha: a2 }) + 22;
+    if (u > 3.4) text("→ understood: YES · Groq AI", 940, y - 6, { size: 22, weight: 700, color: C.allow, align: "right", alpha: prog(u, 3.4, 0.4) });
+    const a3 = prog(u, 4.6, 0.5);
+    if (u > 4.4) bubble(["✅ Fraud warning posted on Instagram"], 180, y + 20, 640, { alpha: a3 });
+    // instagram card
+    const a4 = prog(u, 5.0, 0.7);
+    const slide = (1 - a4) * 120;
+    text("Community warning · Instagram", 1180 + slide, 300, { size: 30, weight: 800, color: "#f472b6", alpha: a4 });
+    img(im.card, 1180 + slide, 330, 500, 500, { alpha: a4 });
+  },
+  s6(u, d, im) {
+    text("Pay with your Kasware wallet", 140, 220, { size: 52, weight: 900, alpha: prog(u, 0, 0.5) });
+    const a = prog(u, 0.3, 0.7);
+    img(im.wallet, 140, 270, 920, 570, { alpha: a });
+    const items = [["Keys never leave Kasware", "KaspaGuard never signs or sees your seed"], ["Only approved transfers released", "exact amounts, blocked = locked"], ["Verified on-chain", "recipient, amount & KaspaGuard payload"]];
+    items.forEach(([h, s], i) => {
+      const al = prog(u, 1.6 + i * 1.6, 0.5);
+      const y = 290 + i * 185;
+      panel(1110, y, 680, 150, { alpha: al, stroke: C.allow + "88" });
+      g.save(); g.globalAlpha = al;
+      g.fillStyle = C.allow; g.beginPath(); g.arc(1170, y + 75, 28, 0, Math.PI * 2); g.fill();
+      text("✓", 1170, y + 88, { size: 36, weight: 900, color: "#04201a", align: "center" });
+      g.restore();
+      text(h, 1225, y + 68, { size: 31, weight: 800, alpha: al });
+      text(s, 1225, y + 112, { size: 24, weight: 500, color: C.ink2, alpha: al });
+    });
+  },
+  s7(u, d) {
+    const words = [["AI advises", C.split], ["Rules decide", C.kas], ["You stay in control", C.allow]];
+    words.forEach(([w, col], i) => text(w, W / 2, 300 + i * 100, { size: 74, weight: 900, align: "center", color: col, alpha: prog(u, 0.2 + i * 0.7, 0.5) }));
+    const a = prog(u, 3.3, 0.7);
+    shield(W / 2 - 330, 690, 2.6, C.kas, a);
+    text("KASPAGUARD", W / 2 - 250, 712, { size: 70, weight: 900, spacing: 10, alpha: a });
+    text("A secure way to pay with Kaspa", W / 2, 800, { size: 42, weight: 600, align: "center", color: C.ink2, alpha: prog(u, 4.0, 0.6) });
+    text("github.com/mehditebib00-prog/Kaspa-Agent", W / 2, 860, { size: 30, weight: 600, align: "center", color: C.kas, font: MONO, alpha: prog(u, 4.6, 0.6) });
+  },
+};
+
+// ── timeline + recording ────────────────────────────────────────────────────
+const LEAD = 0.4, GAP = 0.25, TAIL = 1.2;
+window.render = async function ({ scenes: list, images, mime, bitrate }) {
+  const im = {};
+  await Promise.all(Object.entries(images).map(([k, src]) => new Promise((res) => { const i = new Image(); i.onload = () => { im[k] = i; res(); }; i.onerror = res; i.src = src; })));
+  let t = LEAD;
+  const timeline = list.map((s) => { const e = { ...s, start: t }; t += s.dur + GAP; return e; });
+  const total = t - GAP + TAIL;
+
+  const ac = new AudioContext({ sampleRate: 48000 });
+  const dest = ac.createMediaStreamDestination();
+  const buffers = await Promise.all(list.map(async (s) => ac.decodeAudioData(Uint8Array.from(atob(s.wav), (c) => c.charCodeAt(0)).buffer)));
+
+  const frame = (now) => {
+    const scene = timeline.find((s) => now >= s.start - 0.05 && now < s.start + s.dur + GAP) || (now >= total - TAIL ? timeline.at(-1) : null);
+    background(now);
+    if (scene) {
+      const u = now - scene.start;
+      const fade = clamp((u + 0.05) / 0.35) * (scene === timeline.at(-1) ? 1 : clamp((scene.dur + GAP - u) / 0.3));
+      g.save(); g.globalAlpha = fade;
+      scenes[scene.id](u, scene.dur, im);
+      g.restore();
+    }
+    brand(clamp((now - (timeline[1]?.start ?? 99)) / 0.5) * (scene?.id === "s7" ? 0 : 1));
+    if (now < total - TAIL + 0.3) subtitles(now, scene && now < scene.start + scene.dur + 0.15 ? scene : null);
+  };
+
+  const stream = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate, audioBitsPerSecond: 128000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise((res) => (rec.onstop = res));
+
+  frame(0);
+  rec.start(1000);
+  const t0 = ac.currentTime + 0.05;
+  timeline.forEach((s, i) => { const src = ac.createBufferSource(); src.buffer = buffers[i]; src.connect(dest); src.start(t0 + s.start); });
+  await new Promise((res) => {
+    const tick = setInterval(() => {
+      const now = ac.currentTime - t0;
+      frame(Math.max(0, now));
+      if (now >= total) { clearInterval(tick); res(); }
+    }, 1000 / 30);
+  });
+  rec.stop();
+  await done;
+  window.__video = new Blob(chunks, { type: rec.mimeType });
+  return { total, mime: rec.mimeType, bytes: window.__video.size, chunks: chunks.length };
+};
+
+// Read a slice of the finished video as base64 (pulled by record.js).
+window.readVideo = async function (start, size) {
+  const blob = window.__video.slice(start, start + size);
+  return await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result.split(",")[1] || ""); fr.readAsDataURL(blob); });
+};
+
+// Preview a single moment (used for still checks): window.preview(seconds)
+window.preview = async function ({ scenes: list, images }, at) {
+  const im = {};
+  await Promise.all(Object.entries(images).map(([k, src]) => new Promise((res) => { const i = new Image(); i.onload = () => { im[k] = i; res(); }; i.onerror = res; i.src = src; })));
+  let t = LEAD;
+  const timeline = list.map((s) => { const e = { ...s, start: t }; t += s.dur + GAP; return e; });
+  const scene = timeline.find((s) => at >= s.start - 0.05 && at < s.start + s.dur + GAP) || timeline.at(-1);
+  background(at);
+  const u = at - scene.start;
+  scenes[scene.id](u, scene.dur, im);
+  brand(scene.id === "s1" || scene.id === "s7" ? 0 : 1);
+  subtitles(at, scene);
+};
+</script>
+</body>
+</html>

@@ -48,6 +48,8 @@ Your instance and the team's can run at the same time: each one only answers rep
 - *Behind a proxy that blocks api.kaspa.org or api.groq.com:* the demo scenarios still work from built-in fixtures, and AI falls back to the rules engine.
 - *Self-check:* `npm test` (55 offline tests) and `node scripts/smoke.js` (boots the server and runs the whole demo).
 
+🎬 **[Watch the 1-minute explainer](docs/kaspaguard-explainer.mp4)**: how KaspaGuard stops scams before a Kaspa payment is signed.
+
 ![KaspaGuard dashboard](docs/dashboard.png)
 
 ---

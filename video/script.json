@@ -1,0 +1,9 @@
+[
+  { "id": "s1", "text": "Crypto payments are fast and final. One wrong click, and a scammer can drain your wallet. There is no undo." },
+  { "id": "s2", "text": "KaspaGuard is a pre-transaction firewall for Kaspa. It checks every payment before it is signed, not after." },
+  { "id": "s3", "text": "It reads live on-chain data, applies hard security rules, adds an AI risk analysis, and decides: allow, split to savings, ask the owner, or block." },
+  { "id": "s4", "text": "Every recipient gets a fraud score from its real on-chain behavior: drainer patterns, brand-new addresses, and collect-and-forward wallets." },
+  { "id": "s5", "text": "Risky payments are held. The owner gets a Telegram alert, answers in plain words, and can publish a fraud warning on Instagram to protect others." },
+  { "id": "s6", "text": "With the Kasware wallet, only approved transfers are released. Your keys never leave the wallet, and every payment is verified on-chain." },
+  { "id": "s7", "text": "The AI advises, the rules decide, and you stay in control. KaspaGuard: a secure way to pay with Kaspa." }
+]

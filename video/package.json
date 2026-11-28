@@ -1,0 +1,12 @@
+{
+  "name": "kaspaguard-video",
+  "private": true,
+  "description": "Renders the 1-minute KaspaGuard explainer video (narration: Windows TTS; recording: headless Edge/Chrome).",
+  "scripts": {
+    "tts": "powershell -NoProfile -ExecutionPolicy Bypass -File tts.ps1",
+    "render": "node record.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "24.43.1"
+  }
+}
