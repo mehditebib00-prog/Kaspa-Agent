@@ -70,6 +70,13 @@ function evaluateDeterministic(input, ctx, cfg) {
   else if (r.txCount === 0) add("NEW_RECIPIENT", "Recipient has no transaction history", "MEDIUM", 15);
   else if (r.txCount < cfg.limitedHistoryTx) add("LIMITED_HISTORY", `Recipient has limited history (${r.txCount} transaction${r.txCount === 1 ? "" : "s"})`, "LOW", 8);
 
+  // Behavioural fraud estimate for the recipient (sweeping, fan-in, reported, …).
+  const fraudThreshold = cfg.recipientFraudThreshold ?? 70;
+  if (r.fraud && r.fraud.score >= fraudThreshold) {
+    add("RECIPIENT_FRAUD_RISK", `Recipient shows fraud indicators (${r.fraud.score}% estimated)`, "HIGH", 25);
+    raise("PENDING_2FA");
+  }
+
   // Amount thresholds
   if (policy.blockOverLimit && amountKas > policy.limitKas) {
     add("OWNER_BLOCK_LIMIT", `Exceeds your ${fmtKas(policy.limitKas)} block limit`, "CRITICAL", 40);

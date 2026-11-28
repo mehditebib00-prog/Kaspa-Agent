@@ -21,6 +21,7 @@ const cors = require("cors");
 const { config } = require("./src/config");
 const log = require("./src/log");
 const { validateAnalyzeInput, isTxId } = require("./src/validation");
+const { parseKaspaAddress } = require("./src/kaspa-address");
 const { createKaspaClient } = require("./src/kaspa");
 const { createRiskModel, pickProvider } = require("./src/risk/models");
 const { createStore } = require("./src/state");
@@ -29,6 +30,7 @@ const { createFraudDesk } = require("./src/fraud-desk");
 const { createReplyInterpreter } = require("./src/interpret");
 const { createInboxPoller } = require("./src/inbox-poller");
 const { createWalletBridge } = require("./src/wallet");
+const { createProfiler } = require("./src/profile");
 const { renderCardSvg, renderCardPng, fraudCaption } = require("./src/card");
 const { SCENARIOS } = require("./src/fixtures");
 const { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, ZernioTelegramGroupChannel, syncWebhook, zernioError } = require("./src/providers/zernio");
@@ -54,7 +56,8 @@ const kaspa = createKaspaClient({ ...config.kaspa, useFixtures: config.kaspaMock
 const riskModel = createRiskModel(config.ai);
 const group = zernio && z.telegramAccountId ? new ZernioTelegramGroupChannel({ client: zernio, accountId: z.telegramAccountId }) : new SimulatedGroupChannel();
 const hooks = { groupLive: group.live };
-const firewall = createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks });
+const profiler = createProfiler({ kaspa, store, useFixtures: config.kaspaMock });
+const firewall = createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks, profiler });
 const wallet = createWalletBridge({ store, kaspa, explorerTxUrl: config.explorerTxUrl });
 const desk = createFraudDesk({ store, firewall, group, interpreter: createReplyInterpreter(config.ai), allowedSenders: z.telegramAllowedSenders });
 hooks.onFlagged = desk.onFlagged;
@@ -160,6 +163,7 @@ const dashboardView = (tx) => ({
   instagram: tx.instagram,
   instagram_prompt: tx.instagramPrompt,
   on_chain: tx.onChain,
+  recipient_profile: tx.recipientProfile,
   messages: tx.messages,
   history: tx.history,
   created_at: tx.createdAt,
@@ -246,6 +250,18 @@ app.post("/api/txs/:txId/broadcast", limits.wallet, (req, res) => {
   const r = wallet.recordBroadcast(tx, req.body?.txIds);
   if (!r.ok) log.warn("wallet.broadcast.rejected", { txId: tx.txId, code: r.code, client: clientId(req) });
   res.status(r.ok ? 200 : r.code === "NOT_RELEASABLE" ? 409 : 400).json(r);
+});
+
+// ── Address analysis: account summary, recent transactions and fraud estimate ──
+app.get("/api/address/:address/profile", limits.wallet, async (req, res) => {
+  const parsed = parseKaspaAddress(req.params.address);
+  if (!parsed.valid) return res.status(400).json({ error: `Invalid Kaspa address (${parsed.error})` });
+  try {
+    res.json(await profiler.profile(req.params.address));
+  } catch (e) {
+    log.error("profile.failed", { error: e.message });
+    res.status(502).json({ error: "Could not analyze this address right now" });
+  }
 });
 
 app.get("/api/txs", (_req, res) => {

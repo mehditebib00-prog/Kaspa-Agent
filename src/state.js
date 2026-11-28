@@ -70,6 +70,7 @@ function createStore() {
       messages: [], // owner conversation transcript for this transaction (outbound + inbound)
       instagramPrompt: null, // Telegram "post on Instagram?" decision: ASKED | APPROVED | DECLINED
       onChain: null, // after the wallet broadcasts: { txIds, verification, checks, explorerUrls }
+      recipientProfile: null, // on-chain analysis + fraud estimate of the recipient
       history: [{ at: now, event: "CREATED" }],
       processedWebhookIds: [],
       createdAt: now,

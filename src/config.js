@@ -28,6 +28,8 @@ const config = {
     drainHighRatio: num("DRAIN_HIGH_RATIO", 0.75),
     drainCriticalRatio: num("DRAIN_CRITICAL_RATIO", 0.9),
     limitedHistoryTx: num("LIMITED_HISTORY_TX", 5),
+    // Recipient fraud estimate (%) at or above which a transfer is held for owner approval.
+    recipientFraudThreshold: num("RECIPIENT_FRAUD_THRESHOLD", 70),
     defaultSplitRatio: num("DEFAULT_SPLIT_RATIO", 0.3),
   },
 

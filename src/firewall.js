@@ -19,12 +19,18 @@ const withTimeout = (p, ms, msg) => {
 };
 
 // hooks: { onFlagged(tx), onInstagramUrl(tx, url), groupLive } — set by the Telegram fraud desk.
-function createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks = {} }) {
+function createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks = {}, profiler = null }) {
   // ── Analysis ──────────────────────────────────────────────────────────────
   async function analyze(input) {
     const tx = store.create(input);
     try {
-      const [sender, recipient] = await Promise.all([kaspa.getSender(input.fromAddress), kaspa.getRecipient(input.toAddress)]);
+      const [sender, recipient, recipientProfile] = await Promise.all([
+        kaspa.getSender(input.fromAddress),
+        kaspa.getRecipient(input.toAddress),
+        profiler ? profiler.profile(input.toAddress).catch(() => null) : null,
+      ]);
+      if (recipientProfile) recipient.fraud = recipientProfile.fraud;
+      tx.recipientProfile = recipientProfile ? { ...recipientProfile, transactions: recipientProfile.transactions.slice(0, 8) } : null;
       const det = evaluateDeterministic(input, { sender, recipient }, config.risk);
       log.info("risk.deterministic", { txId: tx.txId, decision: det.decision, score: det.score, factors: det.factors.map((f) => f.code) });
 
@@ -95,7 +101,12 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social, hoo
       transaction: { amountKas: input.amountKas, network: input.network, hasVault: Boolean(input.vaultAddress) },
       ownerRule: input.rule || "(none)",
       sender: { balanceKas: sender.verified ? sender.balanceKas : "unavailable", drainPercent: det.metrics.drainRatio === null ? "unknown" : Math.round(det.metrics.drainRatio * 1000) / 10 },
-      recipient: { txCount: recipient.verified ? recipient.txCount : "unavailable", isNewAddress: recipient.isNewAddress, historyVerified: recipient.verified },
+      recipient: {
+        txCount: recipient.verified ? recipient.txCount : "unavailable",
+        isNewAddress: recipient.isNewAddress,
+        historyVerified: recipient.verified,
+        ...(recipient.fraud ? { fraudEstimatePercent: recipient.fraud.score, fraudSignals: recipient.fraud.signals.map((s) => s.text), trustSignals: recipient.fraud.trust.map((s) => s.text) } : {}),
+      },
       thresholdsKas: { high: det.metrics.highThreshold, critical: det.metrics.criticalThreshold },
       deterministicFindings: det.factors.map((f) => f.text),
       deterministicDecision: det.decision,

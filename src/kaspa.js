@@ -68,7 +68,31 @@ function createKaspaClient({ mainnetApi, testnetApi, timeoutMs, useFixtures, fet
     }
   }
 
-  return { getSender, getRecipient, getTransaction };
+  /**
+   * Recent transactions of an address with resolved inputs (sender addresses + amounts),
+   * newest first. Never throws.
+   */
+  async function getHistory(address, limit = 100) {
+    const base = apiFor(address);
+    const url = `${base}/addresses/${encodeURIComponent(address)}/full-transactions?limit=${limit}&resolve_previous_outpoints=light`;
+    try {
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(Math.max(timeoutMs, 8000)) });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, txs: [] };
+      const raw = await res.json();
+      const txs = (Array.isArray(raw) ? raw : []).map((t) => ({
+        txId: t.transaction_id,
+        time: Number(t.block_time) || null,
+        accepted: Boolean(t.is_accepted),
+        inputs: (t.inputs || []).map((i) => ({ address: i.previous_outpoint_address || null, sompi: Number(i.previous_outpoint_amount) || 0 })),
+        outputs: (t.outputs || []).map((o) => ({ address: o.script_public_key_address, sompi: Number(o.amount) || 0 })),
+      }));
+      return { ok: true, txs };
+    } catch (e) {
+      return { ok: false, error: e.name === "TimeoutError" ? "timeout" : "network error", txs: [] };
+    }
+  }
+
+  return { getSender, getRecipient, getTransaction, getHistory };
 }
 
 module.exports = { createKaspaClient };
