@@ -1,5 +1,7 @@
 # KaspaGuard
 
+[![CI](https://github.com/mehditebib00-prog/Kaspa-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/mehditebib00-prog/Kaspa-Agent/actions/workflows/ci.yml)
+
 **A pre-transaction AI financial firewall for Kaspa (KAS) wallets.**
 
 KaspaGuard inspects a transfer **before it is signed and broadcast**. It looks at live Kaspa on-chain data, applies hard deterministic security rules, lets an AI model add context (optionally), and then decides:
@@ -17,17 +19,44 @@ KaspaGuard inspects a transfer **before it is signed and broadcast**. It looks a
 
 ---
 
-## Quick start
+## Quick start (works on Windows, macOS and Linux)
+
+You need **Node.js 20 or newer** and git. No API keys are required to try it.
 
 ```bash
+git clone https://github.com/mehditebib00-prog/Kaspa-Agent.git
+cd Kaspa-Agent
 npm install
-cp .env.example .env      # set ZERNIO_API_KEY, ZERNIO_INSTAGRAM_ACCOUNT_ID
-node server.js            # http://localhost:3001  (dashboard)
-npm run public            # + public tunnel and automatic, signed Zernio webhook
-npm test                  # 33 tests
+npm run setup             # checks Node, creates .env from .env.example
+npm start                 # http://localhost:3001  (dashboard)
 ```
 
-With `DEMO_MODE=true`, the dashboard offers four deterministic scenarios:
+With no keys, KaspaGuard runs in **demo mode**:
+- the Kaspa data for the scenarios comes from built-in testnet fixtures;
+- Telegram and Instagram are simulated and labeled as such;
+- the risk engine is the deterministic rules engine.
+
+At startup the server prints a checklist of what's live and how to enable the rest. The dashboard shows the same checklist.
+
+| Add to `.env` | Unlocks |
+|---|---|
+| `GROQ_API_KEY` (free at console.groq.com) | AI risk analysis and AI reading of Telegram replies |
+| `ZERNIO_API_KEY` + `ZERNIO_TELEGRAM_ACCOUNT_ID` | Real fraud alerts in your Telegram group |
+| `ZERNIO_INSTAGRAM_ACCOUNT_ID` | Real Instagram community warnings |
+| then `npm run public` | Public URL and an automatic, signed Zernio webhook |
+
+```bash
+npm test                  # 41 tests, fully offline
+node scripts/smoke.js     # boots the real server with no keys and runs the whole demo over HTTP
+```
+
+CI runs `npm ci`, setup, the tests and the smoke test on **Ubuntu, macOS and Windows with Node 20 and 22** on every push.
+
+**Portability details:**
+- The fraud-card PNG renderer (`@resvg/resvg-js`) ships prebuilt binaries for all major platforms. It's an optional dependency: if it can't install somewhere, the dashboard falls back to the SVG card and Instagram uses `ALERT_BANNER_URL`.
+- Fonts are bundled (DejaVu), so cards look identical even on machines with no system fonts.
+
+The dashboard offers four deterministic scenarios:
 
 | Scenario | Transfer | Expected |
 |---|---|---|
@@ -53,7 +82,7 @@ Then on CRITICAL, tap **PUBLISH** to send the Instagram community alert.
             Deterministic rules       drain tiers, new recipient, thresholds, owner policy → hard floor
                      │
                      ▼
-               AI risk layer          optional Gemini / Claude, advisory only
+               AI risk layer          optional Groq (or Gemini), advisory only
                      │
                      ▼
            Final decision engine      floor + AI + policy → explainable decision
@@ -72,7 +101,11 @@ src/validation.js            input validation
 src/kaspa-address.js         Kaspa address checksum (CashAddr polymod)
 src/kaspa.js                 Kaspa REST data layer (+ demo fixtures)
 src/risk/deterministic.js    deterministic risk engine (pure)
-src/risk/models.js           RiskModel: GeminiRiskModel, ClaudeRiskModel
+src/risk/models.js           RiskModel: GroqRiskModel, GeminiRiskModel
+src/risk/groq.js             Groq client (JSON mode, automatic model selection)
+src/interpret.js             Telegram reply interpreter (AI + deterministic guard)
+src/fraud-desk.js            Telegram fraud desk → Instagram decision
+src/inbox-poller.js          reads Telegram replies from the Zernio inbox
 src/risk/decision.js         final decision engine (pure)
 src/state.js                 transaction store + state machine
 src/firewall.js              orchestration: analyze, owner commands, publish
@@ -82,7 +115,10 @@ src/card.js                  fraud card: SVG → PNG locally, caption
 src/security.js              rate limiting, signature check, localhost guard
 src/log.js                   structured logs with secret redaction
 public/                      dashboard (no build step)
-test/                        node:test suites
+test/                        node:test suites (offline)
+scripts/setup.js             first-run helper
+scripts/smoke.js             end-to-end smoke test (no keys)
+.github/workflows/ci.yml     CI: Ubuntu / macOS / Windows × Node 20, 22
 ```
 
 ## How risk is scored
@@ -106,7 +142,7 @@ Each finding carries a severity and points. The score is 5 + points, then clampe
 
 ### AI layer (optional, advisory)
 
-Set `GEMINI_API_KEY` to use Gemini (the default model is `gemini-2.5-flash` with JSON-schema output), or `ANTHROPIC_API_KEY` to use Claude. The model receives the facts that were actually looked up, plus the deterministic findings. Its prompt states that it is a security analysis component, **not** the final authority. It must not invent chain facts, claim on-chain blocks or reversals, or override the rules. Unavailable data has to be stated as uncertain.
+Set `GROQ_API_KEY` to use **Groq**. KaspaGuard asks Groq which models your key can use, and prefers `openai/gpt-oss-120b`. It calls Groq's OpenAI-compatible endpoint in JSON mode, with no extra SDK. `GEMINI_API_KEY` (Gemini, `gemini-2.5-flash`) is also supported. With both set, Groq wins unless `AI_PROVIDER=gemini`. The model receives only the facts that were actually looked up, plus the deterministic findings. It never sees wallet addresses or keys. Its prompt states that it is a security analysis component, **not** the final authority. It must not invent chain facts, claim on-chain blocks or reversals, or override the rules. Unavailable data has to be stated as uncertain.
 
 The output is validated strictly (integer score 0–100, an allowed decision value, a non-empty reason). A timeout, an API error or malformed JSON means **no AI result**: nothing is patched into a fake answer. The rules decide alone, and the transaction shows `engine: rules-fallback`.
 
@@ -166,7 +202,12 @@ You can add a note, e.g. "yes, note: reported by several users".
 
 **Reply in the group.** Reply *to the alert message*: bots in groups only see replies addressed to them. Your message arrives as `message.received` on `POST /api/webhooks/zernio`. It is interpreted into `{ should_post, custom_note }`:
 
-- **AI** (Gemini when `GEMINI_API_KEY` is set, or Claude) with a strict schema (`intent: yes | no | unclear`). The prompt treats the reply as untrusted data and asks for a neutral, factual note.
+- **AI** (Groq, or Gemini) with a strict schema (`intent: yes | no | unclear`). The prompt treats the reply as untrusted data and asks for a neutral, factual note. It understands any language ("oui", "non", "si", "نعم"). On top of the AI, a deterministic guard applies:
+  - a question with no explicit yes or no stays unclear;
+  - a "yes" that contains a negation ("yes but don't post yet") is treated as unclear;
+  - a short explicit answer the AI found unclear (e.g. "non") is settled by keywords.
+- After a "no", a later clear "yes" on the same alert still publishes, so you can change your mind or recover from a misread answer.
+- Replies reach KaspaGuard two ways: the Zernio webhook (fast), and polling the Zernio inbox every `INBOX_POLL_MS`. Polling keeps working when the public tunnel drops. Each message is processed only once.
 - **Deterministic fallback** when there's no key, the AI errors, or it times out. Any negation wins ("don't post" means no), and the note is taken after "note:" or from quotes.
 - **unclear** gets "please reply yes or no". KaspaGuard never posts on an ambiguous answer.
 
@@ -235,16 +276,17 @@ See `.env.example`. The main ones:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | 3001 | |
-| `DEMO_MODE` | false | Demo scenarios, simulated replies and channels |
+| `DEMO_MODE` | **true** | Demo scenarios, simulated replies and channels. Set `false` for production (signed webhooks required). |
 | `KASPA_MOCK` | = DEMO_MODE | Serve fixture addresses locally |
 | `DEFAULT_HIGH_RISK_THRESHOLD_KAS` | 20 | Owner review above this amount |
 | `DEFAULT_CRITICAL_RISK_THRESHOLD_KAS` | 100 | Critical amount |
 | `DRAIN_WARN_RATIO` / `DRAIN_HIGH_RATIO` / `DRAIN_CRITICAL_RATIO` | 0.5 / 0.75 / 0.9 | Drain tiers |
 | `LIMITED_HISTORY_TX` | 5 | "Limited history" cut-off |
 | `MAX_AMOUNT_KAS` / `MAX_RULE_LENGTH` | 28.7B / 500 | Input bounds |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | | Gemini risk model (default when set) |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | | Optional Claude risk model |
-| `AI_PROVIDER` | auto | `gemini` · `anthropic` · `rules` |
+| `GROQ_API_KEY`, `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq AI (preferred). An unavailable model is replaced automatically. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini AI (alternative). A `gsk_` key placed here is routed to Groq. |
+| `AI_PROVIDER` | auto | `groq` · `gemini` · `rules` |
+| `INBOX_POLL_MS` | 5000 | Read Telegram replies from the Zernio inbox (0 = off) |
 | `AI_TIMEOUT_MS` | 8000 | AI timeout, after which the rules decide |
 | `ZERNIO_API_KEY` | | Zernio |
 | `ZERNIO_MESSAGING_PLATFORM` | telegram | `telegram` or `whatsapp` |
