@@ -24,7 +24,7 @@ npm install
 cp .env.example .env      # set ZERNIO_API_KEY, ZERNIO_INSTAGRAM_ACCOUNT_ID
 node server.js            # http://localhost:3001  (dashboard)
 npm run public            # + public tunnel and automatic, signed Zernio webhook
-npm test                  # 22 tests
+npm test                  # 33 tests
 ```
 
 With `DEMO_MODE=true`, the dashboard offers four deterministic scenarios:
@@ -145,6 +145,53 @@ FREEZE tx_12345
 PUBLISH tx_12345
 ```
 
+## Telegram fraud desk → Instagram
+
+When a transfer is flagged (**risk ≥ 70, PENDING_2FA or BLOCK**), KaspaGuard posts to the Telegram group/channel connected in Zernio (`ZERNIO_TELEGRAM_ACCOUNT_ID`, e.g. through @LateScheduleBot):
+
+```
+⚠️ Possible fraud: tx_12345
+
+Recipient: kaspatest:qze4m0…
+Amount: 85 KAS
+Risk: 95/100 · BLOCKED before broadcast
+Reason: Held before broadcast: new recipient would receive 68% of available balance …
+
+This address/transaction may be fraud.
+Should I post a fraud warning on Instagram?
+
+Reply to this message with yes or no.
+You can add a note, e.g. "yes, note: reported by several users".
+```
+
+**Reply in the group.** Reply *to the alert message*: bots in groups only see replies addressed to them. Your message arrives as `message.received` on `POST /api/webhooks/zernio`. It is interpreted into `{ should_post, custom_note }`:
+
+- **AI** (Gemini when `GEMINI_API_KEY` is set, or Claude) with a strict schema (`intent: yes | no | unclear`). The prompt treats the reply as untrusted data and asks for a neutral, factual note.
+- **Deterministic fallback** when there's no key, the AI errors, or it times out. Any negation wins ("don't post" means no), and the note is taken after "note:" or from quotes.
+- **unclear** gets "please reply yes or no". KaspaGuard never posts on an ambiguous answer.
+
+**yes:** the caption includes the recipient, risk score, reason and your note. It is published to Instagram (`publishNow: true`) with the locally rendered card. `instagram_url` appears on `/api/tx-status/:txId`, and the confirmation (plus the permalink once Meta returns it) is posted back to Telegram.
+**no:** nothing is posted, and the decline is confirmed in Telegram.
+
+**Binding a reply to a transaction:** a `tx_12345` in the text, or Telegram reply-to (`quotedMessageId` matched to the alert's Telegram message id), or the single open alert. With several open alerts, KaspaGuard asks which one.
+
+**Safety:**
+- Group events must come from `ZERNIO_TELEGRAM_ACCOUNT_ID`. `TELEGRAM_ALLOWED_SENDERS` optionally restricts who can decide.
+- Notes are stripped of links, phone numbers and markup, and capped at 200 characters.
+- A second "yes" never creates a second post.
+- `APPROVE tx_…` and `FREEZE tx_…` also work in the group, for PENDING_2FA transfers.
+
+`/api/tx-status/:txId` adds `instagram_decision` (`ASKED` / `APPROVED` / `DECLINED`), `instagram_note` and `telegram_alert_sent`.
+
+Test without Telegram (localhost only):
+
+```bash
+curl -s -X POST localhost:3001/api/webhooks/zernio -H 'content-type: application/json'   -d '{"txId":"tx_12345","replyText":"yes, note: reported by several users"}'
+# → { should_post: true, custom_note: "reported by several users", status: "PUBLISHED", instagram_url: … }
+curl -s -X POST localhost:3001/api/webhooks/zernio -H 'content-type: application/json'   -d '{"txId":"tx_67890","replyText":"no, not this one"}'
+# → { should_post: false } and instagram_decision: "DECLINED" on /api/tx-status
+```
+
 ## Webhook and approval security
 
 - **Signed webhooks:** `X-Zernio-Signature` (HMAC-SHA256 of the raw body) is verified in constant time. Outside demo mode, an unconfigured secret means every event is rejected (503). `npm run public` generates the secret, stores it in `.env`, and registers it with Zernio.
@@ -201,7 +248,9 @@ See `.env.example`. The main ones:
 | `AI_TIMEOUT_MS` | 8000 | AI timeout, after which the rules decide |
 | `ZERNIO_API_KEY` | | Zernio |
 | `ZERNIO_MESSAGING_PLATFORM` | telegram | `telegram` or `whatsapp` |
-| `ZERNIO_TELEGRAM_ACCOUNT_ID` / `ZERNIO_WHATSAPP_ACCOUNT_ID` | | Account that sends alerts |
+| `ZERNIO_TELEGRAM_ACCOUNT_ID` | | Telegram group/channel for fraud alerts and the Instagram decision |
+| `TELEGRAM_ALLOWED_SENDERS` | (anyone in the group) | Comma-separated Telegram ids/usernames allowed to decide |
+| `ZERNIO_WHATSAPP_ACCOUNT_ID` | | Optional WhatsApp owner channel |
 | `ZERNIO_OWNER_PHONE` | | Owner chat id or phone |
 | `ZERNIO_INSTAGRAM_ACCOUNT_ID` | | Community alerts |
 | `ZERNIO_WEBHOOK_SECRET` | auto | Webhook signing secret |
