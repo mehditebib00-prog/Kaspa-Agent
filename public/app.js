@@ -335,6 +335,7 @@ function renderAll() {
   renderTx();
   renderPhone();
   renderLog();
+  if (typeof renderWalletPanels === "function") renderWalletPanels();
 }
 
 // ── Events ────────────────────────────────────────────────────────────────

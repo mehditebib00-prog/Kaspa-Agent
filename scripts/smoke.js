@@ -103,6 +103,15 @@ const check = (name, cond, detail = "") => {
     const png = card.status === 200 ? Buffer.from(await card.arrayBuffer()) : null;
     check("fraud card renders", (png && png.subarray(1, 4).toString() === "PNG") || card.status === 302, png ? "PNG" : "SVG fallback");
 
+    const relSafe = await json(`/api/txs/${tx.safe}/release`);
+    check("wallet: ALLOW transfer is released", relSafe.body?.ok === true && relSafe.body.outputs.length === 1 && relSafe.body.payload === `kaspaguard:${tx.safe}`);
+    const relSplit = await json(`/api/txs/${tx.savings}/release`);
+    check("wallet: SPLIT released as recipient + vault", relSplit.body?.outputs?.length === 2 && relSplit.body.outputs.reduce((a, o) => a + o.sompi, 0) === 15 * 1e8);
+    const relCrit = await json(`/api/txs/${tx.critical}/release`);
+    check("wallet: BLOCKED transfer is never released", relCrit.status === 409 && relCrit.body?.ok === false);
+    const badBroadcast = await json(`/api/txs/${tx.safe}/broadcast`, { txIds: ["not-a-txid"] });
+    check("wallet: malformed broadcast report rejected", badBroadcast.status === 400);
+
     const bad = await json("/api/analyze", { fromAddress: "kaspa:nope", toAddress: "x", amountKas: -1 });
     check("invalid input rejected", bad.status === 400);
   } catch (e) {

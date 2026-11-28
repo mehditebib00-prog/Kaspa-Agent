@@ -31,10 +31,14 @@
 
   <main class="grid">
     <section class="card" id="scenariosCard">
+      <div class="wallet-card" id="walletCard">
+        <div class="card-head sub"><h2>Your wallet · Kasware</h2><span class="net-badge" id="walletNet"></span></div>
+        <div id="walletBody"></div>
+      </div>
       <div class="card-head"><h2>Run a transfer</h2><span class="muted small">Scored before it is broadcast</span></div>
       <div class="scenarios" id="scenarios"></div>
-      <details class="custom">
-        <summary>Custom transfer</summary>
+      <details class="custom" id="customDetails">
+        <summary id="customSummary">Custom transfer</summary>
         <form id="form" autocomplete="off">
           <label><span>From (your wallet)</span><input name="fromAddress" spellcheck="false" /></label>
           <label><span>To</span><input name="toAddress" spellcheck="false" /></label>
@@ -54,6 +58,7 @@
     <section class="card" id="txCard">
       <div class="card-head"><h2>Recent transaction</h2><span class="muted small mono" id="txId"></span></div>
       <div id="tx" class="tx empty"><p>Run a scenario to see the firewall decide.</p></div>
+      <div id="walletAction" class="wallet-action" hidden></div>
       <div id="aiPanel" class="ai-panel" hidden></div>
       <details class="timeline-wrap" id="timelineWrap" hidden>
         <summary>Event timeline <span class="muted small" id="timelineCount"></span></summary>
@@ -98,5 +103,6 @@
 
   <footer class="foot">KaspaGuard inspects transfers <b>before</b> they are signed and broadcast. It cannot reverse a transaction already confirmed on-chain. Not financial advice. · <span id="lastUpdate"></span></footer>
   <script src="/app.js"></script>
+  <script src="/wallet.js"></script>
 </body>
 </html>

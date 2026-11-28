@@ -181,6 +181,32 @@ FREEZE tx_12345
 PUBLISH tx_12345
 ```
 
+## Connect your Kasware wallet
+
+KaspaGuard works with the [Kasware](https://kasware.xyz) browser extension. **Your keys and seed phrase never leave Kasware.** KaspaGuard never asks for them, and you should never paste them anywhere.
+
+1. Open the dashboard in the browser where Kasware is installed, then click **Connect Kasware**. Kasware asks you to approve. The dashboard then shows your address, network and balance; mainnet is flagged in red as real KAS.
+2. Click **Send with KaspaGuard**, enter the recipient, amount and your rule, then **Run firewall**. The analysis uses your **real on-chain balance and history** from api.kaspa.org.
+3. What happens next depends on the decision:
+
+| Decision | Wallet action |
+|---|---|
+| ALLOW | **Sign & send in Kasware**: Kasware's popup shows the exact recipient and amount for you to confirm |
+| SPLIT | Two Kasware confirmations: recipient part, then vault part |
+| PENDING_2FA | Locked until you **APPROVE** (Telegram or dashboard), then the send button unlocks |
+| BLOCK / FROZEN | Never released |
+
+4. The server releases only the exact outputs it approved (`GET /api/txs/:txId/release`), in sompi, with an on-chain payload `kaspaguard:<txId>`. After Kasware broadcasts, the dashboard reports the transaction ids (`POST /api/txs/:txId/broadcast`). KaspaGuard then checks on the Kaspa REST API that each transaction is accepted, pays the released output and carries the KaspaGuard payload, and shows **verified** or a **mismatch**, with explorer links on mainnet.
+
+![Kasware wallet panel](docs/wallet.png)
+
+No extension? Open `http://localhost:3001/#mock-kasware` for a clearly labeled mock wallet on the demo testnet account. It never signs or broadcasts anything.
+
+**Limits:**
+- KaspaGuard protects transfers made **through KaspaGuard**. If you send directly from the Kasware popup, the firewall is bypassed.
+- Start on testnet (switch Kasware to Testnet-10, fund it from a TN10 faucet) before using mainnet.
+- Very small outputs can be rejected by the Kaspa network's storage-mass rule. Kasware reports the error in that case.
+
 ## Telegram fraud desk → Instagram
 
 When a transfer is flagged (**risk ≥ 70, PENDING_2FA or BLOCK**), KaspaGuard posts to the Telegram group/channel connected in Zernio (`ZERNIO_TELEGRAM_ACCOUNT_ID`, e.g. through @LateScheduleBot):
