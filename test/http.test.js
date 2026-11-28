@@ -11,6 +11,9 @@ Object.assign(process.env, {
   ZERNIO_WEBHOOK_SECRET: "test-secret",
   GEMINI_API_KEY: "",
   ANTHROPIC_API_KEY: "",
+  GROQ_API_KEY: "",
+  AI_PROVIDER: "rules",
+  INBOX_POLL_MS: "0",
 });
 const test = require("node:test");
 const assert = require("node:assert/strict");
