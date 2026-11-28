@@ -213,7 +213,7 @@ app.post("/api/webhooks/zernio", limits.webhook, async (req, res) => {
     if (!store.markEvent(eventId)) return log.info("webhook.duplicate", { eventId });
     if (body.message?.id && !store.markEvent(`msg:${body.message.id}`)) return log.info("webhook.duplicate_message", { messageId: body.message.id });
     Object.assign(publicLink, { lastEventAt: new Date().toISOString(), lastEvent: body.event });
-    log.info("webhook.received", { event: body.event, eventId });
+    log.info("webhook.received", { zernioEvent: body.event, eventId });
 
     if (body.event.startsWith("post.")) return firewall.applyPostWebhook(body);
     if (body.event !== "message.received" || body.message.direction === "outgoing") return;
@@ -316,7 +316,7 @@ if (require.main === module) {
       engine: riskModel ? riskModel.name : "rules",
       messaging: notifier.name,
       instagram: instagramProvider ? "zernio" : social.name,
-      webhookSignatureCheck: Boolean(config.zernio.webhookSecret),
+      signedWebhooks: Boolean(config.zernio.webhookSecret),
     });
     if (process.argv.includes("--public") || config.publicTunnel) goPublic();
   });

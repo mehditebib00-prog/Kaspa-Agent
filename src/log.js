@@ -16,7 +16,7 @@ function redact(value, depth = 0) {
 
 function write(level, event, fields) {
   if (process.env.NODE_ENV === "test" && !process.env.KG_LOG) return;
-  const line = { t: new Date().toISOString(), level, event, ...redact(fields || {}) };
+  const line = { ...redact(fields || {}), t: new Date().toISOString(), level, event };
   (level === "error" ? console.error : console.log)(JSON.stringify(line));
 }
 
