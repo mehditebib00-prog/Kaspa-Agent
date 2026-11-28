@@ -1,0 +1,75 @@
+require("dotenv").config();
+
+const env = (k, d = "") => (process.env[k] ?? d).trim();
+const num = (k, d) => {
+  const v = Number(env(k, String(d)));
+  return Number.isFinite(v) ? v : d;
+};
+const bool = (k, d) => {
+  const v = env(k, d ? "true" : "false").toLowerCase();
+  return v === "true" || v === "1" || v === "yes";
+};
+
+const demoMode = bool("DEMO_MODE", false);
+
+const config = {
+  port: num("PORT", 3001),
+  demoMode,
+  // In demo mode, the scenario addresses resolve to deterministic fixtures instead of live lookups.
+  kaspaMock: bool("KASPA_MOCK", demoMode),
+
+  risk: {
+    // DEFAULT_THRESHOLD_KAS is the older name for the high threshold.
+    highThresholdKas: num("DEFAULT_HIGH_RISK_THRESHOLD_KAS", num("DEFAULT_THRESHOLD_KAS", 20)),
+    criticalThresholdKas: num("DEFAULT_CRITICAL_RISK_THRESHOLD_KAS", 100),
+    drainWarnRatio: num("DRAIN_WARN_RATIO", 0.5),
+    drainHighRatio: num("DRAIN_HIGH_RATIO", 0.75),
+    drainCriticalRatio: num("DRAIN_CRITICAL_RATIO", 0.9),
+    limitedHistoryTx: num("LIMITED_HISTORY_TX", 5),
+    defaultSplitRatio: num("DEFAULT_SPLIT_RATIO", 0.3),
+  },
+
+  limits: {
+    maxAmountKas: num("MAX_AMOUNT_KAS", 28_700_000_000), // ~ max KAS supply
+    maxRuleLength: num("MAX_RULE_LENGTH", 500),
+  },
+
+  ai: {
+    provider: env("AI_PROVIDER").toLowerCase(), // gemini | anthropic | rules | "" (auto)
+    timeoutMs: num("AI_TIMEOUT_MS", 8000),
+    geminiKey: env("GEMINI_API_KEY"),
+    geminiModel: env("GEMINI_MODEL", "gemini-2.5-flash"),
+    anthropicKey: env("ANTHROPIC_API_KEY"),
+    anthropicModel: env("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+  },
+
+  zernio: {
+    apiKey: env("ZERNIO_API_KEY"),
+    msgPlatform: env("ZERNIO_MESSAGING_PLATFORM", "telegram").toLowerCase(),
+    msgAccountId: env("ZERNIO_TELEGRAM_ACCOUNT_ID") || env("ZERNIO_WHATSAPP_ACCOUNT_ID"),
+    ownerId: env("ZERNIO_OWNER_PHONE"),
+    ownerConversationId: env("ZERNIO_OWNER_CONVERSATION_ID"),
+    instagramAccountId: env("ZERNIO_INSTAGRAM_ACCOUNT_ID"),
+    webhookSecret: env("ZERNIO_WEBHOOK_SECRET"),
+    alertBannerUrl: env("ALERT_BANNER_URL", "https://placehold.co/1080x1080/111827/ef4444.png?text=KASPA+FRAUD+ALERT"),
+  },
+
+  // Simulated owner replies: demo tool, accepted from localhost only.
+  allowSimulatedReplies: bool("ALLOW_MANUAL_REPLIES", demoMode),
+
+  kaspa: {
+    mainnetApi: env("KASPA_API_URL", "https://api.kaspa.org").replace(/\/$/, ""),
+    testnetApi: env("KASPA_TESTNET_API_URL", "https://api-tn10.kaspa.org").replace(/\/$/, ""),
+    timeoutMs: num("KASPA_TIMEOUT_MS", 4000),
+  },
+
+  publicTunnel: bool("PUBLIC_TUNNEL", false),
+  tunnelSubdomain: env("TUNNEL_SUBDOMAIN"),
+};
+
+// If WhatsApp is the only configured account, default the platform accordingly.
+if (!env("ZERNIO_MESSAGING_PLATFORM") && env("ZERNIO_WHATSAPP_ACCOUNT_ID") && !env("ZERNIO_TELEGRAM_ACCOUNT_ID")) {
+  config.zernio.msgPlatform = "whatsapp";
+}
+
+module.exports = { config, env };

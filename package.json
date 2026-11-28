@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "public": "node server.js --public"
+    "public": "node server.js --public",
+    "test": "node --test --test-concurrency=1 test/risk.test.js test/firewall.test.js test/http.test.js"
   },
   "engines": {
     "node": ">=18"
@@ -14,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
     "@google/genai": "1.52.0",
+    "@resvg/resvg-js": "2.6.2",
     "@zernio/node": "0.2.1881",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
