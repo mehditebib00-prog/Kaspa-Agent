@@ -200,6 +200,25 @@ KaspaGuard works with the [Kasware](https://kasware.xyz) browser extension. **Yo
 
 ![Kasware wallet panel](docs/wallet.png)
 
+### Account analysis and recipient fraud check
+
+Once connected, the wallet card shows an **account analysis** of your address from the Kaspa REST API: transactions, counterparties, received and sent, first and last activity, and recent transactions with direction and amount.
+
+Every recipient gets a **fraud estimate (%)**. It's computed from the recipient's last 100 on-chain transactions, shown live while you type the address and again on the transaction card. It's an explainable heuristic, not an AI verdict:
+
+| Signal | Effect |
+|---|---|
+| Forwards ≥ 90% of what it receives within minutes (drainer / mule) | ▲ strong |
+| Collects from ≥ 10 senders, forwards to ≤ 2 | ▲ |
+| Already reported through KaspaGuard (community alert published) | ▲ very strong |
+| No history / only a few transactions / first seen < 1 or < 7 days ago | ▲ weak |
+| Received funds almost entirely moved out | ▲ weak |
+| Active 90+ days with 20+ counterparties | ▼ |
+| 1,000+ transactions (service/exchange-like) | ▼ |
+| Holds most of what it received | ▼ |
+
+Risk signals combine as `1 − Π(1 − w)`, and trust signals multiply that down. The result comes with a level (low / moderate / elevated / high) and a confidence that depends on how much history exists. At **≥ 70%** (`RECIPIENT_FRAUD_THRESHOLD`), the transfer is held for your approval. API: `GET /api/address/:address/profile`.
+
 No extension? Open `http://localhost:3001/#mock-kasware` for a clearly labeled mock wallet on the demo testnet account. It never signs or broadcasts anything.
 
 **Limits:**
