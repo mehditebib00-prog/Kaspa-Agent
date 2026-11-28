@@ -46,6 +46,19 @@ async function analyze(body) {
   }
 }
 
+const QUICK = ["yes, post it", "no", "yes, note: reported by several users", "not sure"];
+
+async function telegramReply(txId, replyText) {
+  const res = await fetch("/api/webhooks/zernio", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-kaspaguard-simulated": "1" },
+    body: JSON.stringify({ txId, replyText }),
+  });
+  const data = await res.json().catch(() => ({}));
+  state.notice = !res.ok && (data.error || data.reply) ? data.error || data.reply : null;
+  await refresh(true);
+}
+
 async function reply(txId, command) {
   // Publishing to a real Instagram account needs a second tap.
   if (command === "PUBLISH" && state.health?.instagram?.live && state.armed !== txId) {
@@ -73,7 +86,7 @@ function renderTiles() {
     ["Risk engine", engine, "ok"],
     ["Kaspa network", h.demoMode ? "TESTNET (demo)" : "Live API", "ok"],
     ["Zernio", h.zernio.connected ? "CONNECTED" : "Not configured", h.zernio.connected ? "ok" : "warn"],
-    ["Owner channel", h.messaging.live ? h.messaging.platform.toUpperCase() : "Simulated", h.messaging.live ? "ok" : "warn"],
+    ["Owner channel", h.telegramGroup?.live ? "TELEGRAM GROUP" : h.messaging.live ? h.messaging.platform.toUpperCase() : "Simulated", h.telegramGroup?.live || h.messaging.live ? "ok" : "warn"],
     ["Webhook", h.webhook.webhookStatus === "active" ? "Live · signed" : "Local", h.webhook.webhookStatus === "active" ? "ok" : "warn"],
   ];
   $("#tiles").innerHTML = tiles.map(([k, v, c]) => `<dl class="tile ${c}"><dt>${k}</dt><dd><span class="dot"></span>${esc(v)}</dd></dl>`).join("");
@@ -110,8 +123,9 @@ function renderFlow() {
   const aiUsed = t.ai_risk_score != null;
   const aiLabel = aiUsed ? `${t.engine} · ${t.ai_risk_score}/100` : t.engine === "rules-fallback" ? "Unavailable → rules" : "Rules only";
   const decCls = t.original_decision === "BLOCK" ? "bad" : t.original_decision === "PENDING_2FA" ? "wait" : "done";
-  const alertVal = !flagged ? "Not needed" : t.owner_alert?.sent ? `Sent · ${t.owner_alert.channel}` : t.owner_alert?.simulated ? "Simulated" : "Failed";
-  const pub = t.status === "PUBLISHED" ? ["Published", "done"] : t.status === "PUBLISHING" ? ["Publishing…", "wait"] : t.status === "PUBLISH_FAILED" ? ["Failed", "bad"] : flagged ? ["Owner can publish", "wait"] : ["Not needed", "skip"];
+  const alertVal = !flagged ? "Not needed" : t.owner_alert?.sent ? (t.owner_alert.channel === "telegram-group" ? "Telegram · sent" : `Sent · ${t.owner_alert.channel}`) : t.owner_alert?.simulated ? "Simulated" : "Failed";
+  const declined = t.instagram_prompt?.status === "DECLINED";
+  const pub = declined && t.status !== "PUBLISHED" ? ["Owner said no", "skip"] : t.instagram_prompt?.status === "ASKED" ? ["Asked in Telegram", "wait"] : t.status === "PUBLISHED" ? ["Published", "done"] : t.status === "PUBLISHING" ? ["Publishing…", "wait"] : t.status === "PUBLISH_FAILED" ? ["Failed", "bad"] : flagged ? ["Owner can publish", "wait"] : ["Not needed", "skip"];
   const ig = t.instagram?.url ? ["Live post", "done"] : t.instagram?.simulated && t.status === "PUBLISHED" ? ["Simulated", "done"] : t.status === "PUBLISHED" ? ["Link pending", "wait"] : ["—", flagged ? "" : "skip"];
   $("#flow").innerHTML = [
     S("Transaction", `${t.amountKas} KAS`, "done"),
@@ -193,9 +207,21 @@ function renderTx() {
 function renderPhone() {
   const t = selected();
   const h = state.health;
-  const live = h?.messaging?.live;
-  $("#channel").textContent = live ? `Live via ${h.messaging.platform}` : "Telegram not connected · simulated";
-  $("#phoneSub").textContent = live ? "security alerts · live" : "security alerts · demo";
+  const tg = h?.telegramGroup?.live;
+  const live = h?.messaging?.live || tg;
+  $("#channel").textContent = tg ? "Telegram group · live via Zernio" : live ? `Live via ${h.messaging.platform}` : "Telegram not connected · simulated";
+  $("#phoneSub").textContent = tg ? "KASPA group · fraud desk" : live ? "security alerts · live" : "security alerts · demo";
+  const composer = $("#composer");
+  const prompt = t?.instagram_prompt;
+  composer.hidden = !prompt;
+  if (prompt) {
+    const open = prompt.status === "ASKED";
+    $("#replyText").disabled = !open;
+    $("#quick").innerHTML = open ? QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join("") : "";
+    $("#composerHint").textContent = open
+      ? `Simulates your reply in the Telegram group. Interpreted by ${h?.replyInterpreter === "rules" ? "the rules fallback (add GEMINI_API_KEY for AI)" : h?.replyInterpreter}.${h?.instagram?.live ? " “yes” posts publicly on Instagram." : ""}`
+      : `Instagram decision: ${prompt.status.toLowerCase()}${prompt.interpretedBy ? ` (interpreted by ${prompt.interpretedBy})` : ""}.`;
+  }
   const chat = $("#chat");
   const ig = $("#ig");
   if (!t || !t.messages.length) {
@@ -206,17 +232,24 @@ function renderPhone() {
   const canApprove = t.status === "AWAITING_OWNER";
   const canPublish = ["AWAITING_OWNER", "BLOCKED", "FROZEN", "PUBLISH_FAILED"].includes(t.status);
   const armed = state.armed === t.txId;
-  const firstAlert = t.messages.findIndex((x) => x.kind === "alert");
+  const firstAlert = t.messages.findIndex((x) => x.kind === "alert" || x.kind === "group-alert");
   const html = t.messages.map((m, i) => {
     const mine = m.direction === "in";
-    const delivery = mine ? (m.source === "simulated" ? "simulated reply" : "from phone") : m.delivered ? "delivered" : m.simulated ? "simulated" : "not delivered";
+    const delivery = mine
+      ? m.source === "simulated" ? "simulated reply" : `from ${m.sender || "Telegram"}`
+      : m.delivered ? (m.channel === "telegram-group" ? "sent to Telegram" : "delivered") : m.simulated ? "simulated" : "not delivered";
+    const lastIn = mine && t.instagram_prompt?.reply === m.text && t.instagram_prompt.interpretedBy;
+    const interp = lastIn ? `<span class="interp">→ interpreted as ${t.instagram_prompt.status === "APPROVED" ? "YES, post" : t.instagram_prompt.status === "DECLINED" ? "NO, don't post" : "unclear"} · ${esc(t.instagram_prompt.interpretedBy)}${t.instagram_prompt.customNote ? ` · note: “${esc(t.instagram_prompt.customNote)}”` : ""}</span>` : "";
     let actions = "";
-    if (i === firstAlert) {
+    if (i === firstAlert && m.kind === "alert") {
       actions = `<div class="actions">
         ${t.original_decision === "PENDING_2FA" ? `<button data-c="APPROVE" ${canApprove ? "" : "disabled"}>✅ APPROVE</button><button data-c="FREEZE" ${canApprove ? "" : "disabled"}>🧊 FREEZE</button>` : ""}
         <button data-c="PUBLISH" class="${armed ? "armed" : ""}" ${canPublish ? "" : "disabled"}>${armed ? "Tap again: post publicly to Instagram" : "📢 PUBLISH"}</button></div>`;
     }
-    return `<div class="bubble ${mine ? "owner" : "kg"}">${esc(m.text)}${actions}<span class="meta">${time(m.at)} · ${delivery}</span></div>`;
+    if (i === firstAlert && m.kind === "group-alert" && t.original_decision === "PENDING_2FA") {
+      actions = `<div class="actions"><button data-c="APPROVE" ${canApprove ? "" : "disabled"}>✅ APPROVE transfer</button><button data-c="FREEZE" ${canApprove ? "" : "disabled"}>🧊 FREEZE transfer</button></div>`;
+    }
+    return `<div class="bubble ${mine ? "owner" : "kg"}">${esc(m.text)}${actions}${interp}<span class="meta">${time(m.at)} · ${delivery}</span></div>`;
   });
   if (state.notice) html.push(`<div class="bubble sys">${esc(state.notice)}</div>`);
   chat.innerHTML = html.join("");
@@ -309,3 +342,18 @@ async function refresh(force) {
   await refresh(true);
   setInterval(refresh, 1500);
 })();
+
+$("#composer").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("#replyText");
+  const t = selected();
+  if (!t || !input.value.trim()) return;
+  const text = input.value.trim();
+  input.value = "";
+  telegramReply(t.txId, text);
+});
+$("#quick").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-q]");
+  const t = selected();
+  if (b && t) telegramReply(t.txId, b.dataset.q);
+});

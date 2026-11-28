@@ -60,6 +60,14 @@
           <div><strong>KaspaGuard</strong><span class="muted small" id="phoneSub"></span></div>
         </div>
         <div class="chat" id="chat"><p class="chat-empty">Alerts for PENDING 2FA and BLOCK arrive here.</p></div>
+        <form class="composer" id="composer" hidden>
+          <div class="chips" id="quick"></div>
+          <div class="composer-row">
+            <input id="replyText" maxlength="300" placeholder="Reply in Telegram… e.g. yes, note: reported by 3 users" autocomplete="off" />
+            <button class="btn primary" type="submit">Send</button>
+          </div>
+          <p class="muted small" id="composerHint"></p>
+        </form>
       </div>
       <div class="ig" id="ig" hidden>
         <div class="ig-head"><span>Community alert · Instagram</span><span class="badge" id="igStatus"></span></div>
