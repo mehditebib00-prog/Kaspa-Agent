@@ -35,15 +35,13 @@ const config = {
   },
 
   ai: {
-    provider: env("AI_PROVIDER").toLowerCase(), // anthropic | gemini | groq | rules | "" (auto)
+    provider: env("AI_PROVIDER").toLowerCase(), // groq | gemini | rules | "" (auto)
     timeoutMs: num("AI_TIMEOUT_MS", 8000),
     // A Groq key (gsk_…) pasted into GEMINI_API_KEY is routed to Groq instead of Google.
     geminiKey: env("GEMINI_API_KEY").startsWith("gsk_") ? "" : env("GEMINI_API_KEY"),
     groqKey: env("GROQ_API_KEY") || (env("GEMINI_API_KEY").startsWith("gsk_") ? env("GEMINI_API_KEY") : ""),
     groqModel: env("GROQ_MODEL", "openai/gpt-oss-120b"),
     geminiModel: env("GEMINI_MODEL", "gemini-2.5-flash"),
-    anthropicKey: env("ANTHROPIC_API_KEY"),
-    anthropicModel: env("ANTHROPIC_MODEL", "claude-haiku-5-5"),
   },
 
   zernio: {

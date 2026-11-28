@@ -76,29 +76,6 @@ class GeminiRiskModel {
   }
 }
 
-class ClaudeRiskModel {
-  constructor({ apiKey, model }) {
-    this.name = "anthropic";
-    this.model = model;
-    const Anthropic = require("@anthropic-ai/sdk").default;
-    this.client = new Anthropic({ apiKey });
-  }
-  async analyze(input) {
-    // A forced tool call yields schema-shaped JSON.
-    const msg = await this.client.messages.create({
-      model: this.model,
-      max_tokens: 500,
-      system: SYSTEM_INSTRUCTION,
-      tools: [{ name: "risk_assessment", description: "Return the risk assessment.", input_schema: JSON_SCHEMA }],
-      tool_choice: { type: "tool", name: "risk_assessment" },
-      messages: [{ role: "user", content: JSON.stringify(input) }],
-    });
-    const block = msg.content.find((b) => b.type === "tool_use");
-    if (!block) throw new Error("No tool_use block");
-    return validateResult(block.input);
-  }
-}
-
 class GroqRiskModel {
   constructor({ apiKey, model, timeoutMs }) {
     this.name = "groq";
@@ -112,20 +89,19 @@ class GroqRiskModel {
   }
 }
 
-/** Pick the AI provider: AI_PROVIDER if set, else the first configured of Anthropic, Gemini, Groq. */
+/** Pick the AI provider: AI_PROVIDER if set, else the first configured of Groq, Gemini. */
 function pickProvider(ai) {
-  const available = { anthropic: Boolean(ai.anthropicKey), gemini: Boolean(ai.geminiKey), groq: Boolean(ai.groqKey) };
+  const available = { groq: Boolean(ai.groqKey), gemini: Boolean(ai.geminiKey) };
   if (ai.provider === "rules") return null;
   if (ai.provider && available[ai.provider]) return ai.provider;
-  return ["anthropic", "gemini", "groq"].find((p) => available[p]) || null;
+  return ["groq", "gemini"].find((p) => available[p]) || null;
 }
 
 function createRiskModel(ai) {
   const p = pickProvider(ai);
-  if (p === "anthropic") return new ClaudeRiskModel({ apiKey: ai.anthropicKey, model: ai.anthropicModel });
   if (p === "gemini") return new GeminiRiskModel({ apiKey: ai.geminiKey, model: ai.geminiModel });
   if (p === "groq") return new GroqRiskModel({ apiKey: ai.groqKey, model: ai.groqModel, timeoutMs: ai.timeoutMs });
   return null;
 }
 
-module.exports = { createRiskModel, pickProvider, validateResult, GeminiRiskModel, ClaudeRiskModel, GroqRiskModel, SYSTEM_INSTRUCTION, JSON_SCHEMA };
+module.exports = { createRiskModel, pickProvider, validateResult, GeminiRiskModel, GroqRiskModel, SYSTEM_INSTRUCTION, JSON_SCHEMA };

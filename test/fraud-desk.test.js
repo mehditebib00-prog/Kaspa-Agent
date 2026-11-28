@@ -201,14 +201,25 @@ test("inbox poller: only incoming messages after the cutoff, oldest first", asyn
   assert.equal(got.length, 2, "idle poller does nothing");
 });
 
-test("AI provider selection: explicit choice, then Anthropic > Gemini > Groq", () => {
+test("AI provider selection: explicit choice, then Groq > Gemini", () => {
   const { pickProvider } = require("../src/risk/models");
-  assert.equal(pickProvider({ provider: "", anthropicKey: "a", geminiKey: "g", groqKey: "q" }), "anthropic");
-  assert.equal(pickProvider({ provider: "", geminiKey: "g", groqKey: "q" }), "gemini");
-  assert.equal(pickProvider({ provider: "", groqKey: "q" }), "groq");
-  assert.equal(pickProvider({ provider: "groq", anthropicKey: "a", groqKey: "q" }), "groq");
+  assert.equal(pickProvider({ provider: "", geminiKey: "g", groqKey: "q" }), "groq");
+  assert.equal(pickProvider({ provider: "", geminiKey: "g" }), "gemini");
+  assert.equal(pickProvider({ provider: "gemini", geminiKey: "g", groqKey: "q" }), "gemini");
   assert.equal(pickProvider({ provider: "rules", groqKey: "q" }), null);
-  assert.equal(pickProvider({ provider: "anthropic", groqKey: "q" }), "groq", "falls through when the chosen key is missing");
+  assert.equal(pickProvider({ provider: "gemini", groqKey: "q" }), "groq", "falls through when the chosen key is missing");
+  assert.equal(pickProvider({ provider: "" }), null);
+});
+
+test("multilingual answers; short explicit replies settle an AI 'unclear'", () => {
+  const { guard, ruleInterpret } = require("../src/interpret");
+  assert.equal(ruleInterpret("non").should_post, false);
+  assert.equal(ruleInterpret("oui, publie").should_post, true);
+  assert.equal(ruleInterpret("non merci").should_post, false);
+  assert.equal(guard("non", { should_post: null, custom_note: "" }).should_post, false);
+  assert.equal(guard("oui", { should_post: null, custom_note: "" }).should_post, true);
+  assert.equal(guard("ok?", { should_post: null, custom_note: "" }).should_post, null, "questions stay unclear");
+  assert.equal(guard("well honestly I do not know what to do here", { should_post: null, custom_note: "" }).should_post, null, "long hedged replies stay unclear");
 });
 
 test("a gsk_ key in GEMINI_API_KEY is routed to Groq", () => {

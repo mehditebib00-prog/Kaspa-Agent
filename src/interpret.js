@@ -14,6 +14,7 @@ const SYSTEM = [
   'Return intent "yes" only if the owner clearly agrees to posting, "no" if they decline or postpone, "unclear" otherwise.',
   "If the reply both agrees and disagrees, or is conditional, return \"unclear\".",
   'Questions, greetings, off-topic remarks or anything that is not an answer to the question are "unclear", never "no".',
+  "The owner may answer in any language (e.g. French oui/non, Spanish si/no, Arabic نعم/لا). Judge the meaning, not the language.",
   `Examples: "yes" → yes; "go ahead and warn people" → yes; "yes, note: seen in phishing DMs" → yes with that note; "no" → no; "don't post" → no; "not now" → no; "who sent this?" → unclear; "hmm" → unclear; "what is this address?" → unclear; "ok?" → unclear.`,
   "custom_note: any extra remark the owner explicitly wants added to the public post, rewritten in neutral, factual language.",
   "custom_note rules: max 200 characters; no links, no phone numbers, no personal data, no insults; never state that someone is definitely a scammer or criminal (use words like flagged, suspicious, reported); empty string if the owner gave no note or declined.",
@@ -46,8 +47,8 @@ function sanitizeNote(note) {
 }
 
 // ── Deterministic fallback ─────────────────────────────────────────────────
-const NO_RE = /(\b(no|nope|nah|non|don'?t|do not|dont|skip|cancel|deny|stop|never|not now|hold off|wait|later|negative)\b|❌|👎|🚫)/i;
-const YES_RE = /(\b(yes|yep|yeah|yup|ya|y|ok|okay|sure|go ahead|go for it|do it|post( it)?|publish|allow(ed)?|approved?|confirm(ed)?|send it|oui|si|absolutely|definitely|please)\b|✅|👍)/i;
+const NO_RE = /(\b(no|nope|nah|non|nein|nee|niet|don'?t|do not|dont|skip|cancel|deny|stop|never|not now|hold off|wait|later|negative|pas)\b|لا|❌|👎|🚫)/i;
+const YES_RE = /(\b(yes|yep|yeah|yup|ya|y|ok|okay|sure|go ahead|go for it|do it|post( it)?|publish|publie|allow(ed)?|approved?|confirm(ed)?|send it|oui|ouais|vas-y|si|ja|da|absolutely|definitely|please)\b|نعم|✅|👍)/i;
 const NOTE_RE = /\b(?:note|add|mention|say|include|caption|comment)\b\s*(?:that)?\s*[:\-–—]?\s*(.+)$/i;
 
 function ruleInterpret(text) {
@@ -89,27 +90,6 @@ function geminiInterpreter({ apiKey, model }) {
   };
 }
 
-function claudeInterpreter({ apiKey, model }) {
-  const Anthropic = require("@anthropic-ai/sdk").default;
-  const client = new Anthropic({ apiKey });
-  return {
-    name: "anthropic",
-    async run(payload) {
-      const msg = await client.messages.create({
-        model,
-        max_tokens: 300,
-        system: SYSTEM,
-        tools: [{ name: "reply_interpretation", description: "Return the interpretation.", input_schema: SCHEMA }],
-        tool_choice: { type: "tool", name: "reply_interpretation" },
-        messages: [{ role: "user", content: JSON.stringify(payload) }],
-      });
-      const block = msg.content.find((b) => b.type === "tool_use");
-      if (!block) throw new Error("no tool_use block");
-      return validate(block.input);
-    },
-  };
-}
-
 function groqInterpreter({ apiKey, model, timeoutMs }) {
   const { groqJson } = require("./risk/groq");
   return {
@@ -130,6 +110,8 @@ function guard(text, r) {
   const isQuestion = /\?\s*$/.test(String(text).trim());
   if (rules.should_post === null && isQuestion && r.should_post !== null) return { should_post: null, custom_note: "" };
   if (r.should_post === true && rules.should_post === false) return { should_post: null, custom_note: "" };
+  // The AI found it unclear, but the reply is a short explicit answer ("non", "oui", "nope"): settle it.
+  if (r.should_post === null && rules.should_post !== null && !isQuestion && String(text).trim().split(/\s+/).length <= 4) return rules;
   return r;
 }
 
@@ -137,8 +119,7 @@ function createReplyInterpreter(ai) {
   const { pickProvider } = require("./risk/models");
   const p = pickProvider(ai);
   const model =
-    p === "anthropic" ? claudeInterpreter({ apiKey: ai.anthropicKey, model: ai.anthropicModel })
-    : p === "gemini" ? geminiInterpreter({ apiKey: ai.geminiKey, model: ai.geminiModel })
+    p === "gemini" ? geminiInterpreter({ apiKey: ai.geminiKey, model: ai.geminiModel })
     : p === "groq" ? groqInterpreter({ apiKey: ai.groqKey, model: ai.groqModel, timeoutMs: ai.timeoutMs })
     : null;
   return {
