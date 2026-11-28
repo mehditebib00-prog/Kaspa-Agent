@@ -30,8 +30,9 @@ const ACTION_LABEL = {
 
 /** Builds the 1080×1080 card. Contains no wallet-owner information: only the flagged recipient. */
 function renderCardSvg({ riskScore, toAddress, reason, status }) {
-  const sans = "Segoe UI, Inter, Arial, Helvetica, sans-serif";
-  const mono = "Consolas, JetBrains Mono, Courier New, monospace";
+  // DejaVu is bundled (dejavu-fonts-ttf) so the PNG renders identically on every OS, even without system fonts.
+  const sans = "DejaVu Sans, Segoe UI, Inter, Arial, Helvetica, sans-serif";
+  const mono = "DejaVu Sans Mono, Consolas, JetBrains Mono, Courier New, monospace";
   const addr = String(toAddress || "");
   const [addrA, addrB] = [addr.slice(0, Math.ceil(addr.length / 2)), addr.slice(Math.ceil(addr.length / 2))];
   const reasonLines = wrap(reason, 44, 4);
@@ -61,15 +62,35 @@ function renderCardSvg({ riskScore, toAddress, reason, status }) {
   <text x="80" y="680" fill="#9fb0c0" font-family="${sans}" font-size="26" font-weight="600" letter-spacing="4">REASON</text>
   ${reasonLines.map((l, i) => `<text x="80" y="${724 + i * 42}" fill="#d6dee6" font-family="${sans}" font-size="32">${esc(l)}</text>`).join("\n  ")}
   <rect x="80" y="900" width="920" height="72" rx="14" fill="#ef4444" fill-opacity="0.12" stroke="#ef4444" stroke-width="2"/>
-  <text x="540" y="947" fill="#ef4444" font-family="${sans}" font-size="30" font-weight="800" letter-spacing="3" text-anchor="middle">ACTION: ${esc(action)}</text>
+  <text x="540" y="947" fill="#ef4444" font-family="${sans}" font-size="26" font-weight="800" letter-spacing="2" text-anchor="middle">ACTION: ${esc(action)}</text>
   <text x="540" y="1040" fill="#64748b" font-family="${sans}" font-size="24" text-anchor="middle">Protected by KaspaGuard AI · pre-transaction firewall</text>
 </svg>`;
 }
 
-let Resvg = null;
+// Native renderer + bundled fonts, resolved once. If the native module can't load on this
+// platform, PNG rendering is unavailable: callers fall back to SVG / ALERT_BANNER_URL.
+let renderer;
+function loadRenderer() {
+  if (renderer !== undefined) return renderer;
+  try {
+    const { Resvg } = require("@resvg/resvg-js");
+    const path = require("node:path");
+    const fs = require("node:fs");
+    const dir = path.join(path.dirname(require.resolve("dejavu-fonts-ttf/package.json")), "ttf");
+    const fontFiles = ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf"].map((f) => path.join(dir, f)).filter((f) => fs.existsSync(f));
+    renderer = { Resvg, font: { fontFiles, loadSystemFonts: fontFiles.length === 0, defaultFontFamily: "DejaVu Sans" } };
+  } catch (e) {
+    require("./log").warn("card.png.unavailable", { error: e.message });
+    renderer = null;
+  }
+  return renderer;
+}
+
+/** @returns {Buffer|null} PNG, or null when the native renderer isn't available here. */
 function renderCardPng(card) {
-  Resvg ??= require("@resvg/resvg-js").Resvg;
-  return new Resvg(renderCardSvg(card), { font: { loadSystemFonts: true, defaultFontFamily: "Arial" } }).render().asPng();
+  const r = loadRenderer();
+  if (!r) return null;
+  return new r.Resvg(renderCardSvg(card), { font: r.font }).render().asPng();
 }
 
 /** Caption: factual language only ("flagged", "high-risk"), no accusations. */

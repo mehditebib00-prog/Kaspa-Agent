@@ -146,6 +146,7 @@ class ZernioSocialProvider {
 
   /** Upload the locally rendered PNG through Zernio media (presigned URL). */
   async uploadPng(png, filename) {
+    if (!png) throw new Error("PNG renderer unavailable on this platform");
     const { data } = await this.client.media.getMediaPresignedUrl({ body: { filename, contentType: "image/png", size: png.length } });
     if (!data?.uploadUrl || !data?.publicUrl) throw new Error("presign response missing uploadUrl/publicUrl");
     const put = await fetch(data.uploadUrl, { method: "PUT", body: png, headers: { "Content-Type": "image/png" }, signal: AbortSignal.timeout(20_000) });

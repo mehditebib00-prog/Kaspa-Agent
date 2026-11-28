@@ -10,7 +10,9 @@ const bool = (k, d) => {
   return v === "true" || v === "1" || v === "yes";
 };
 
-const demoMode = bool("DEMO_MODE", false);
+// Demo mode is the default so a fresh clone runs safely with no configuration.
+// Set DEMO_MODE=false for production behaviour (signed webhooks required, no simulated channels).
+const demoMode = bool("DEMO_MODE", true);
 
 const config = {
   port: num("PORT", 3001),

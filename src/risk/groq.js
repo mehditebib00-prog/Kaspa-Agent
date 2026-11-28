@@ -7,6 +7,7 @@ const log = require("../log");
 const PREFERRED = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "moonshotai/kimi-k2-instruct", "qwen/qwen3-32b", "openai/gpt-oss-20b", "meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.1-8b-instant"];
 const NOT_CHAT = /whisper|tts|guard|embed|playai|distil|compound|orpheus|safeguard|prompt-guard/i;
 const resolved = new Map(); // apiKey hash -> Promise<model id>
+let selectedModel = null; // last model actually in use (for /api/health and the dashboard)
 
 /** Ask Groq which models this key can use and pick one (cached per key). */
 function resolveModel(apiKey, configured) {
@@ -21,6 +22,7 @@ function resolveModel(apiKey, configured) {
         const pick = [configured, ...PREFERRED].find((id) => id && ids.includes(id)) || ids[0];
         if (!pick) throw new Error("no chat model available for this Groq key");
         log.info("groq.model.selected", { model: pick, configured, configuredAvailable: ids.includes(configured) });
+        selectedModel = pick;
         return pick;
       })().catch((e) => {
         resolved.delete(k); // retry next time
@@ -63,4 +65,4 @@ async function groqJson({ apiKey, model: configured, system, schema, input, time
   return JSON.parse(text);
 }
 
-module.exports = { groqJson, resolveModel, PREFERRED };
+module.exports = { groqJson, resolveModel, PREFERRED, getSelectedModel: () => selectedModel };

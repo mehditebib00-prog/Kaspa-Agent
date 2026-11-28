@@ -188,6 +188,9 @@ app.get("/api/health", (_req, res) => {
     messaging: { live: notifier.live, provider: notifier.name, platform: z.msgPlatform, accountConfigured: Boolean(z.msgAccountId), ownerConfigured: Boolean(z.ownerId) },
     instagram: { live: social.live && Boolean(instagramProvider), configured: Boolean(z.instagramAccountId) },
     telegramGroup: { live: group.live, configured: Boolean(z.telegramAccountId), senderAllowlist: z.telegramAllowedSenders.length > 0 },
+    ai: aiInfo(),
+    inboxPoller: { enabled: Boolean(inboxPoller), intervalMs: inboxPoller ? config.inboxPollMs : 0 },
+    setup: setupChecklist(),
     replyInterpreter: pickProvider(config.ai) || "rules",
     webhook: { ...publicLink, signatureCheck: Boolean(config.zernio.webhookSecret) },
     thresholds: { highKas: config.risk.highThresholdKas, criticalKas: config.risk.criticalThresholdKas },
@@ -336,7 +339,9 @@ app.get(/^\/api\/alert-card\/(tx_\d{5})\.(png|svg)$/, (req, res) => {
   if (!tx || tx.riskScore === null) return res.status(404).end();
   const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: tx.reason, status: tx.status };
   if (req.params[1] === "svg") return res.type("image/svg+xml").send(renderCardSvg(card));
-  res.type("image/png").send(renderCardPng(card));
+  const png = renderCardPng(card);
+  if (!png) return res.redirect(302, `/api/alert-card/${tx.txId}.svg`); // native renderer unavailable on this platform
+  res.type("image/png").send(png);
 });
 
 app.use((err, _req, res, _next) => {
@@ -413,8 +418,40 @@ async function syncPublicWebhook(tunnelUrl) {
   }
 }
 
+function aiInfo() {
+  const provider = pickProvider(config.ai) || "rules";
+  const model =
+    provider === "groq" ? require("./src/risk/groq").getSelectedModel() || config.ai.groqModel : provider === "gemini" ? config.ai.geminiModel : null;
+  return { provider, model, timeoutMs: config.ai.timeoutMs };
+}
+
+/** What works right now, and how to enable the rest. Shown at startup and in the dashboard. */
+let pngOkCache;
+function setupChecklist() {
+  pngOkCache ??= Boolean(renderCardPng({ riskScore: 1, toAddress: "kaspatest:x", reason: "check", status: "BLOCKED" }));
+  const pngOk = pngOkCache;
+  const ai = aiInfo();
+  return [
+    { id: "core", label: "Firewall core", ok: true, detail: "Validation, deterministic rules, decision engine, state machine" },
+    { id: "kaspa", label: "Kaspa data", ok: true, detail: config.kaspaMock ? "Demo fixtures for scenario addresses; live api.kaspa.org for others" : "Live api.kaspa.org / TN10" },
+    { id: "ai", label: "AI risk layer", ok: ai.provider !== "rules", detail: ai.provider === "rules" ? "Rules only" : `${ai.provider}${ai.model ? ` · ${ai.model}` : ""}`, hint: "Add GROQ_API_KEY to .env (free at console.groq.com)" },
+    { id: "zernio", label: "Zernio", ok: Boolean(zernio), detail: zernio ? "API key set" : "Not configured: channels are simulated", hint: "Add ZERNIO_API_KEY to .env" },
+    { id: "telegram", label: "Telegram group", ok: group.live, detail: group.live ? "Fraud alerts go to the connected group" : "Simulated in the dashboard", hint: "Add ZERNIO_TELEGRAM_ACCOUNT_ID (Telegram account connected in Zernio)" },
+    { id: "instagram", label: "Instagram", ok: Boolean(instagramProvider), detail: instagramProvider ? "Community warnings publish for real" : "Simulated (nothing is posted)", hint: "Add ZERNIO_INSTAGRAM_ACCOUNT_ID" },
+    { id: "webhook", label: "Public webhook", ok: publicLink.webhookStatus === "active", detail: publicLink.webhookStatus === "active" ? "Signed Zernio webhook via tunnel" : group.live ? "Local only; Telegram replies still arrive via inbox polling" : "Local only", hint: "Run npm run public" },
+    { id: "png", label: "Card renderer", ok: pngOk, detail: pngOk ? "PNG cards rendered locally" : "SVG preview only; Instagram uses ALERT_BANNER_URL", hint: "Platform without a prebuilt @resvg/resvg-js binary" },
+  ];
+}
+
+function printBanner() {
+  if (process.env.NODE_ENV === "test") return;
+  const rows = setupChecklist().map((c) => `  ${c.ok ? "✓" : "•"} ${c.label.padEnd(15)} ${c.detail}${!c.ok && c.hint ? `\n    ↳ ${c.hint}` : ""}`);
+  console.log(`\n  KaspaGuard  ·  http://localhost:${config.port}  ·  ${config.demoMode ? "DEMO MODE (testnet fixtures, no funds move)" : "PRODUCTION MODE"}\n\n${rows.join("\n")}\n`);
+}
+
 if (require.main === module) {
-  app.listen(config.port, () => {
+  const server = app.listen(config.port, () => {
+    printBanner();
     log.info("server.started", {
       url: `http://localhost:${config.port}`,
       demoMode: config.demoMode,
@@ -425,6 +462,11 @@ if (require.main === module) {
     });
     if (process.argv.includes("--public") || config.publicTunnel) goPublic().catch((e) => log.error("tunnel.start.failed", { error: e.message }));
     inboxPoller?.start();
+  });
+  server.on("error", (e) => {
+    if (e.code === "EADDRINUSE") console.error(`\n✗ Port ${config.port} is already in use. Stop the other process or set another port in .env, e.g. PORT=3002\n`);
+    else console.error(e);
+    process.exit(1);
   });
 }
 
