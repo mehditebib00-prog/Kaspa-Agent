@@ -62,6 +62,7 @@ function createStore() {
       split: null,
       engine: null,
       aiError: null,
+      ai: null, // advisory AI output: { model, decision, riskScore, reason, factors }
       onChainContext: null,
       ownerAlert: { sent: false, simulated: false, channel: null, error: null },
       instagram: { postId: null, url: null, status: null, error: null, simulated: false, mediaUrl: null },

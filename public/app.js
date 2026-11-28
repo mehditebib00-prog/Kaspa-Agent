@@ -19,8 +19,11 @@ const STATUS_LABEL = {
   FAILED: "Failed",
 };
 const SC_COLOR = { safe: "var(--allow)", savings: "var(--split)", medium: "var(--twofa)", critical: "var(--block)" };
+const PROVIDER = { groq: "Groq", gemini: "Gemini", rules: "Rules" };
+const VIA = { "telegram-inbox": "via Telegram · inbox", "telegram-webhook": "via Telegram · webhook", simulated: "simulated in dashboard", "telegram-group": "via Telegram" };
+const QUICK = ["yes, post it", "no", "yes, note: reported by several users", "oui", "non", "not sure"];
 
-const state = { txs: [], health: null, scenarios: [], selected: null, armed: null, busy: false, notice: null };
+const state = { txs: [], health: null, scenarios: [], selected: null, armed: null, busy: false, notice: null, updatedAt: null };
 
 // ── Actions ───────────────────────────────────────────────────────────────
 async function analyze(body) {
@@ -46,53 +49,49 @@ async function analyze(body) {
   }
 }
 
-const QUICK = ["yes, post it", "no", "yes, note: reported by several users", "not sure"];
-
-async function telegramReply(txId, replyText) {
-  const res = await fetch("/api/webhooks/zernio", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-kaspaguard-simulated": "1" },
-    body: JSON.stringify({ txId, replyText }),
-  });
+async function post(body) {
+  const res = await fetch("/api/webhooks/zernio", { method: "POST", headers: { "content-type": "application/json", "x-kaspaguard-simulated": "1" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   state.notice = !res.ok && (data.error || data.reply) ? data.error || data.reply : null;
   await refresh(true);
 }
 
-async function reply(txId, command) {
+function ownerCommand(txId, command) {
   // Publishing to a real Instagram account needs a second tap.
   if (command === "PUBLISH" && state.health?.instagram?.live && state.armed !== txId) {
     state.armed = txId;
     return renderPhone();
   }
   state.armed = null;
-  const res = await fetch("/api/webhooks/zernio", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-kaspaguard-simulated": "1" },
-    body: JSON.stringify({ txId, reply: command }),
-  });
-  const data = await res.json().catch(() => ({}));
-  state.notice = !res.ok && data.error ? data.error : null;
-  await refresh(true);
+  return post({ txId, reply: command });
 }
+const telegramReply = (txId, replyText) => post({ txId, replyText });
 
 // ── Rendering ─────────────────────────────────────────────────────────────
 function renderTiles() {
   const h = state.health;
   if (!h) return;
-  const engine = h.engine === "rules" ? "Active · Rules" : `Active · ${h.engine === "gemini" ? "Gemini" : "Claude"} + Rules`;
+  const ai = h.ai || { provider: "rules" };
+  const engine = ai.provider === "rules" ? "Active · Rules" : `Active · ${PROVIDER[ai.provider] || ai.provider} AI + Rules`;
   const tiles = [
     ["Wallet status", "Protected", "ok"],
     ["Risk engine", engine, "ok"],
     ["Kaspa network", h.demoMode ? "TESTNET (demo)" : "Live API", "ok"],
     ["Zernio", h.zernio.connected ? "CONNECTED" : "Not configured", h.zernio.connected ? "ok" : "warn"],
     ["Owner channel", h.telegramGroup?.live ? "TELEGRAM GROUP" : h.messaging.live ? h.messaging.platform.toUpperCase() : "Simulated", h.telegramGroup?.live || h.messaging.live ? "ok" : "warn"],
-    ["Webhook", h.webhook.webhookStatus === "active" ? "Live · signed" : "Local", h.webhook.webhookStatus === "active" ? "ok" : "warn"],
+    ["Webhook", h.webhook.webhookStatus === "active" ? "Live · signed" : h.inboxPoller?.enabled ? "Inbox polling" : "Local", h.webhook.webhookStatus === "active" || h.inboxPoller?.enabled ? "ok" : "warn"],
   ];
   $("#tiles").innerHTML = tiles.map(([k, v, c]) => `<dl class="tile ${c}"><dt>${k}</dt><dd><span class="dot"></span>${esc(v)}</dd></dl>`).join("");
-  $("#banner").textContent = h.demoMode
-    ? "DEMO / TESTNET · Pre-transaction firewall · KaspaGuard never moves funds"
-    : "Pre-transaction firewall · KaspaGuard never moves funds";
+  $("#banner").textContent = h.demoMode ? "DEMO / TESTNET · Pre-transaction firewall · KaspaGuard never moves funds" : "Pre-transaction firewall · KaspaGuard never moves funds";
+}
+
+function renderChecklist() {
+  const items = state.health?.setup || [];
+  const ok = items.filter((i) => i.ok).length;
+  $("#systemSummary").textContent = items.length ? `${ok}/${items.length} live` : "";
+  $("#checklist").innerHTML = items
+    .map((i) => `<li><span class="${i.ok ? "ok" : "off"}">${i.ok ? "✓" : "○"}</span><div><b>${esc(i.label)}</b><span>${esc(i.detail)}</span>${!i.ok && i.hint ? `<em>${esc(i.hint)}</em>` : ""}</div></li>`)
+    .join("");
 }
 
 function renderScenarios() {
@@ -121,11 +120,18 @@ function renderFlow() {
   const ctx = t.onChainContext || {};
   const flagged = t.original_decision === "PENDING_2FA" || t.original_decision === "BLOCK";
   const aiUsed = t.ai_risk_score != null;
-  const aiLabel = aiUsed ? `${t.engine} · ${t.ai_risk_score}/100` : t.engine === "rules-fallback" ? "Unavailable → rules" : "Rules only";
+  const aiLabel = aiUsed ? `${PROVIDER[t.engine] || t.engine} · ${t.ai_risk_score}/100` : t.engine === "rules-fallback" ? "Unavailable → rules" : "Rules only";
   const decCls = t.original_decision === "BLOCK" ? "bad" : t.original_decision === "PENDING_2FA" ? "wait" : "done";
   const alertVal = !flagged ? "Not needed" : t.owner_alert?.sent ? (t.owner_alert.channel === "telegram-group" ? "Telegram · sent" : `Sent · ${t.owner_alert.channel}`) : t.owner_alert?.simulated ? "Simulated" : "Failed";
-  const declined = t.instagram_prompt?.status === "DECLINED";
-  const pub = declined && t.status !== "PUBLISHED" ? ["Owner said no", "skip"] : t.instagram_prompt?.status === "ASKED" ? ["Asked in Telegram", "wait"] : t.status === "PUBLISHED" ? ["Published", "done"] : t.status === "PUBLISHING" ? ["Publishing…", "wait"] : t.status === "PUBLISH_FAILED" ? ["Failed", "bad"] : flagged ? ["Owner can publish", "wait"] : ["Not needed", "skip"];
+  const prompt = t.instagram_prompt?.status;
+  const pub =
+    t.status === "PUBLISHED" ? ["Published", "done"]
+    : t.status === "PUBLISHING" ? ["Publishing…", "wait"]
+    : t.status === "PUBLISH_FAILED" ? ["Failed", "bad"]
+    : prompt === "DECLINED" ? ["Owner said no", "skip"]
+    : prompt === "CLOSED" ? ["Not needed", "skip"]
+    : prompt === "ASKED" ? ["Asked in Telegram", "wait"]
+    : flagged ? ["Owner can publish", "wait"] : ["Not needed", "skip"];
   const ig = t.instagram?.url ? ["Live post", "done"] : t.instagram?.simulated && t.status === "PUBLISHED" ? ["Simulated", "done"] : t.status === "PUBLISHED" ? ["Link pending", "wait"] : ["—", flagged ? "" : "skip"];
   $("#flow").innerHTML = [
     S("Transaction", `${t.amountKas} KAS`, "done"),
@@ -165,7 +171,7 @@ function renderTx() {
   const r = ctx.recipient || {};
   const color = COLOR[t.original_decision];
   const recipientLabel = r.label || (r.isNewAddress ? (r.verified ? "New recipient" : "Unverified recipient") : `${Number(r.txCount).toLocaleString()} tx history`);
-  const factors = t.factors?.length ? t.factors : [];
+  const factors = (t.factors || []).filter((f) => !f.startsWith("AI:"));
   const statusChanged = t.decision !== t.original_decision;
 
   box.className = "tx";
@@ -175,25 +181,21 @@ function renderTx() {
       ${gauge(t.risk_score, color)}
       <div>
         <div class="decision" style="color:${color};border-color:${color};background:color-mix(in oklab, ${color} 10%, transparent)">${LABEL[t.original_decision]}</div>
-        <p class="reason">${esc(t.reason)}</p>
-        <div class="scores">
-          <span class="score-chip">Deterministic <b>${t.deterministic_risk_score}</b></span>
-          <span class="score-chip">AI <b>${t.ai_risk_score ?? (t.engine === "rules-fallback" ? "unavailable" : "not used")}</b></span>
-          <span class="score-chip">Basis <b>${esc((t.decision_basis || "").replace(/_/g, " "))}</b></span>
-        </div>
+        <p class="reason">${esc(t.reason.split(" AI: ")[0])}</p>
+        <div class="scores"><span class="score-chip">Basis <b>${esc((t.decision_basis || "").replace(/_/g, " "))}</b></span></div>
       </div>
     </div>
     ${t.split ? `<div class="split-bar"><div style="width:${(1 - t.split_ratio) * 100}%;background:var(--allow)"></div><div style="width:${t.split_ratio * 100}%;background:var(--split)"></div></div>
       <div class="split-legend"><span>Recipient <b>${kas(t.split.recipientKas)}</b></span><span>Vault <b>${kas(t.split.vaultKas)}</b> (${Math.round(t.split_ratio * 100)}%)</span></div>` : ""}
-    <ul class="factors">${factors.length ? factors.map((f) => `<li class="${f.startsWith("AI:") ? "ai" : ""}">${esc(f)}</li>`).join("") : `<li class="none">No risk factors: within your policy</li>`}</ul>
+    <ul class="factors">${factors.length ? factors.map((f) => `<li>${esc(f)}</li>`).join("") : `<li class="none">No rule triggered: within your policy</li>`}</ul>
     <dl class="meta-grid">
       <div><dt>Owner approval</dt><dd style="color:${t.status === "AWAITING_OWNER" ? "var(--twofa)" : "var(--ink)"}">${ownerApproval(t)}</dd></div>
       <div><dt>Status</dt><dd>${esc(STATUS_LABEL[t.status] || t.status)}${statusChanged ? ` → ${LABEL[t.decision]}` : ""}</dd></div>
       <div><dt>Wallet share</dt><dd>${ctx.drainRatio == null ? "unknown" : `${(ctx.drainRatio * 100).toFixed(ctx.drainRatio < 0.01 ? 2 : 0)}%`}</dd></div>
     </dl>
-    <p class="note">Data: ${esc(ctx.sender?.source || "")}${t.ai_error ? ` · AI unavailable (${esc(t.ai_error)}), rules decided` : ""}</p>`;
+    <p class="note">Data: ${esc(ctx.sender?.source || "")}</p>`;
   requestAnimationFrame(() => {
-    const bar = box.querySelector(".bar");
+    const bar = box.querySelector(".gauge .bar");
     if (bar) bar.style.strokeDashoffset = bar.dataset.target;
   });
   if (t.original_decision === "BLOCK" && !flashed.has(t.txId)) {
@@ -202,6 +204,48 @@ function renderTx() {
     void $("#txCard").offsetWidth;
     $("#txCard").classList.add("flash");
   }
+  renderAiPanel(t);
+  renderTimeline(t);
+}
+
+function renderAiPanel(t) {
+  const panel = $("#aiPanel");
+  panel.hidden = false;
+  const model = state.health?.ai?.model;
+  const bar = (label, v, color) =>
+    `<div class="bar-row"><span>${label}</span><div class="bar-track"><div class="bar-fill" style="width:${v ?? 0}%;background:${color}"></div></div><b>${v ?? "—"}</b></div>`;
+  if (t.ai) {
+    panel.innerHTML = `
+      <div class="ai-head"><b>AI analysis · ${esc(PROVIDER[t.ai.model] || t.ai.model)}</b><span>${esc(model || "")} · advisory</span></div>
+      <div class="bars">
+        ${bar("Rules", t.deterministic_risk_score, "var(--kas)")}
+        ${bar("AI", t.ai.riskScore, "var(--split)")}
+        ${bar("Final", t.risk_score, COLOR[t.original_decision])}
+      </div>
+      <p class="ai-reason">${esc(t.ai.reason)}</p>
+      ${t.ai.factors?.length ? `<ul class="factors" style="margin-top:8px">${t.ai.factors.map((f) => `<li class="ai">${esc(f)}</li>`).join("")}</ul>` : ""}
+      <p class="ai-off">AI suggested <b>${esc(LABEL[t.ai.decision] || t.ai.decision)}</b>. Rules set the floor; the AI can only raise risk, never lower it.</p>`;
+  } else {
+    panel.innerHTML = `
+      <div class="ai-head"><b>AI analysis</b><span>${t.engine === "rules-fallback" ? "unavailable" : "not configured"}</span></div>
+      <div class="bars">${bar("Rules", t.deterministic_risk_score, "var(--kas)")}${bar("Final", t.risk_score, COLOR[t.original_decision])}</div>
+      <p class="ai-off">${t.engine === "rules-fallback" ? `The AI call failed (${esc(t.ai_error || "error")}), so the deterministic rules decided alone. No AI result was invented.` : "Running on deterministic rules only. Add GROQ_API_KEY to .env to add AI analysis."}</p>`;
+  }
+}
+
+function renderTimeline(t) {
+  $("#timelineWrap").hidden = false;
+  $("#timelineCount").textContent = `${t.history.length} events`;
+  const cls = (e) => (/BLOCK|FAILED|FROZE|DECLINED/.test(e) ? "bad" : /PENDING|ASKED|UNCLEAR|AWAIT|SIMULATED/.test(e) ? "warn" : "");
+  const pretty = (e) => e.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+  $("#timeline").innerHTML = t.history.map((h) => `<li class="${cls(h.event)}"><time>${time(h.at)}</time>${esc(pretty(h.event))}</li>`).join("");
+}
+
+function interpretationTag(i) {
+  if (!i) return "";
+  const k = i.should_post === true ? "yes" : i.should_post === false ? "no" : "unclear";
+  const label = k === "yes" ? "understood: YES, post" : k === "no" ? "understood: NO, don't post" : "understood: unclear, asked again";
+  return `<span class="interp-tag ${k}">${label} · ${esc(i.engine)}${i.note ? ` · note “${esc(i.note)}”` : ""}</span>`;
 }
 
 function renderPhone() {
@@ -210,20 +254,23 @@ function renderPhone() {
   const tg = h?.telegramGroup?.live;
   const live = h?.messaging?.live || tg;
   $("#channel").textContent = tg ? "Telegram group · live via Zernio" : live ? `Live via ${h.messaging.platform}` : "Telegram not connected · simulated";
-  $("#phoneSub").textContent = tg ? "KASPA group · fraud desk" : live ? "security alerts · live" : "security alerts · demo";
-  const composer = $("#composer");
-  const prompt = t?.instagram_prompt;
-  composer.hidden = !prompt;
-  if (prompt) {
-    const open = prompt.status === "ASKED";
-    $("#replyText").disabled = !open;
-    $("#quick").innerHTML = open ? QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join("") : "";
-    $("#composerHint").textContent = open
-      ? `Simulates your reply in the Telegram group. Interpreted by ${h?.replyInterpreter === "rules" ? "the rules fallback (add GEMINI_API_KEY for AI)" : h?.replyInterpreter}.${h?.instagram?.live ? " “yes” posts publicly on Instagram." : ""}`
-      : `Instagram decision: ${prompt.status.toLowerCase()}${prompt.interpretedBy ? ` (interpreted by ${prompt.interpretedBy})` : ""}.`;
-  }
+  $("#phoneSub").textContent = tg ? "fraud desk · live" : "security alerts · demo";
   const chat = $("#chat");
   const ig = $("#ig");
+  const composer = $("#composer");
+  const prompt = t?.instagram_prompt;
+
+  composer.hidden = !prompt;
+  if (prompt) {
+    const open = prompt.status === "ASKED" || prompt.status === "DECLINED";
+    $("#replyText").disabled = !open;
+    $("#quick").innerHTML = open ? QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join("") : "";
+    const interp = h?.ai?.provider && h.ai.provider !== "rules" ? `${PROVIDER[h.ai.provider]} AI` : "the keyword rules (add GROQ_API_KEY for AI)";
+    $("#composerHint").textContent = open
+      ? `Simulates your Telegram reply (stays in the dashboard, never posted to the group). Read by ${interp}.${h?.instagram?.live ? " A “yes” posts publicly on Instagram." : ""}`
+      : `Instagram decision: ${prompt.status.toLowerCase()}.`;
+  }
+
   if (!t || !t.messages.length) {
     chat.innerHTML = `<p class="chat-empty">${t ? `${LABEL[t.decision]}: no owner action needed.` : "Alerts for PENDING 2FA and BLOCK arrive here."}</p>`;
     ig.hidden = true;
@@ -235,26 +282,23 @@ function renderPhone() {
   const firstAlert = t.messages.findIndex((x) => x.kind === "alert" || x.kind === "group-alert");
   const html = t.messages.map((m, i) => {
     const mine = m.direction === "in";
-    const delivery = mine
-      ? m.source === "simulated" ? "simulated reply" : `from ${m.sender || "Telegram"}`
-      : m.delivered ? (m.channel === "telegram-group" ? "sent to Telegram" : "delivered") : m.simulated ? "simulated" : "not delivered";
-    const lastIn = mine && t.instagram_prompt?.reply === m.text && t.instagram_prompt.interpretedBy;
-    const interp = lastIn ? `<span class="interp">→ interpreted as ${t.instagram_prompt.status === "APPROVED" ? "YES, post" : t.instagram_prompt.status === "DECLINED" ? "NO, don't post" : "unclear"} · ${esc(t.instagram_prompt.interpretedBy)}${t.instagram_prompt.customNote ? ` · note: “${esc(t.instagram_prompt.customNote)}”` : ""}</span>` : "";
+    const meta = mine
+      ? `${VIA[m.source] || m.source || ""}${m.sender ? ` · ${esc(m.sender)}` : ""}`
+      : m.delivered ? (m.channel === "telegram-group" ? "sent to Telegram" : "delivered") : m.simulated ? "simulated (not sent)" : "not delivered";
     let actions = "";
     if (i === firstAlert && m.kind === "alert") {
       actions = `<div class="actions">
         ${t.original_decision === "PENDING_2FA" ? `<button data-c="APPROVE" ${canApprove ? "" : "disabled"}>✅ APPROVE</button><button data-c="FREEZE" ${canApprove ? "" : "disabled"}>🧊 FREEZE</button>` : ""}
         <button data-c="PUBLISH" class="${armed ? "armed" : ""}" ${canPublish ? "" : "disabled"}>${armed ? "Tap again: post publicly to Instagram" : "📢 PUBLISH"}</button></div>`;
-    }
-    if (i === firstAlert && m.kind === "group-alert" && t.original_decision === "PENDING_2FA") {
+    } else if (i === firstAlert && m.kind === "group-alert" && t.original_decision === "PENDING_2FA") {
       actions = `<div class="actions"><button data-c="APPROVE" ${canApprove ? "" : "disabled"}>✅ APPROVE transfer</button><button data-c="FREEZE" ${canApprove ? "" : "disabled"}>🧊 FREEZE transfer</button></div>`;
     }
-    return `<div class="bubble ${mine ? "owner" : "kg"}">${esc(m.text)}${actions}${interp}<span class="meta">${time(m.at)} · ${delivery}</span></div>`;
+    return `<div class="bubble ${mine ? "owner" : "kg"}">${esc(m.text)}${actions}${mine ? interpretationTag(m.interpretation) : ""}<span class="meta">${time(m.at)} · ${meta}</span></div>`;
   });
   if (state.notice) html.push(`<div class="bubble sys">${esc(state.notice)}</div>`);
   chat.innerHTML = html.join("");
   chat.scrollTop = chat.scrollHeight;
-  chat.querySelectorAll("button[data-c]").forEach((b) => b.addEventListener("click", () => reply(t.txId, b.dataset.c)));
+  chat.querySelectorAll("button[data-c]").forEach((b) => b.addEventListener("click", () => ownerCommand(t.txId, b.dataset.c)));
 
   const showIg = ["PUBLISHING", "PUBLISHED", "PUBLISH_FAILED"].includes(t.status);
   ig.hidden = !showIg;
@@ -274,10 +318,10 @@ function renderLog() {
   $("#log").innerHTML = rows
     .map((t) => {
       const c = COLOR[t.original_decision];
-      const ig = t.instagram?.url ? `<a href="${esc(t.instagram.url)}" target="_blank" rel="noreferrer">Post ↗</a>` : t.instagram?.simulated ? "simulated" : "—";
+      const ig = t.instagram?.url ? `<a href="${esc(t.instagram.url)}" target="_blank" rel="noreferrer">Post ↗</a>` : t.instagram?.simulated ? "simulated" : t.instagram_prompt?.status === "DECLINED" ? "owner said no" : "—";
       return `<tr data-tx="${t.txId}" class="${t.txId === state.selected ? "sel" : ""}">
         <td class="muted mono">${time(t.created_at)}</td><td class="mono">${t.txId}</td><td class="mono">${esc(t.amountKas)} KAS</td>
-        <td class="mono">${esc(short(t.toAddress))}</td><td class="mono">${t.risk_score}</td>
+        <td class="mono">${esc(short(t.toAddress))}</td><td class="mono">${t.risk_score}${t.ai_risk_score != null ? ` <span class="muted">(AI ${t.ai_risk_score})</span>` : ""}</td>
         <td><span class="pill" style="color:${c};border-color:${c}">${LABEL[t.original_decision]}</span></td>
         <td>${esc(STATUS_LABEL[t.status] || t.status)}</td><td>${ig}</td></tr>`;
     })
@@ -286,6 +330,7 @@ function renderLog() {
 
 function renderAll() {
   renderTiles();
+  renderChecklist();
   renderFlow();
   renderTx();
   renderPhone();
@@ -311,6 +356,20 @@ $("#log").addEventListener("click", (e) => {
   state.notice = null;
   refresh(true);
 });
+$("#composer").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("#replyText");
+  const t = selected();
+  if (!t || !input.value.trim()) return;
+  const text = input.value.trim();
+  input.value = "";
+  telegramReply(t.txId, text);
+});
+$("#quick").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-q]");
+  const t = selected();
+  if (b && t) telegramReply(t.txId, b.dataset.q);
+});
 
 // ── Polling ───────────────────────────────────────────────────────────────
 let lastSig = "";
@@ -319,14 +378,16 @@ async function refresh(force) {
     const [txs, health] = await Promise.all([fetch("/api/txs").then((r) => r.json()), fetch("/api/health").then((r) => r.json())]);
     state.txs = txs.txs;
     state.health = health;
+    state.updatedAt = new Date();
     if (!state.selected && state.txs[0]) state.selected = state.txs[0].txId;
-    const sig = JSON.stringify([state.txs.map((t) => [t.txId, t.updated_at]), state.selected, state.armed, state.notice, health.webhook, health.messaging]);
+    const sig = JSON.stringify([state.txs.map((t) => [t.txId, t.updated_at]), state.selected, state.armed, state.notice, health.webhook, health.setup, health.ai]);
     if (force || sig !== lastSig) {
       lastSig = sig;
       renderAll();
     }
+    $("#lastUpdate").textContent = `live · updated ${time(state.updatedAt.toISOString())}`;
   } catch {
-    /* server restarting */
+    $("#lastUpdate").textContent = "server unreachable, retrying…";
   }
 }
 
@@ -342,18 +403,3 @@ async function refresh(force) {
   await refresh(true);
   setInterval(refresh, 1500);
 })();
-
-$("#composer").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const input = $("#replyText");
-  const t = selected();
-  if (!t || !input.value.trim()) return;
-  const text = input.value.trim();
-  input.value = "";
-  telegramReply(t.txId, text);
-});
-$("#quick").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-q]");
-  const t = selected();
-  if (b && t) telegramReply(t.txId, b.dataset.q);
-});

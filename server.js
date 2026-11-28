@@ -154,6 +154,7 @@ const dashboardView = (tx) => ({
   network: tx.network,
   original_decision: tx.originalDecision,
   ai_error: tx.aiError,
+  ai: tx.ai,
   instagram: tx.instagram,
   instagram_prompt: tx.instagramPrompt,
   messages: tx.messages,
@@ -337,7 +338,7 @@ app.post("/api/test-instagram", limits.testInstagram, async (req, res) => {
 app.get(/^\/api\/alert-card\/(tx_\d{5})\.(png|svg)$/, (req, res) => {
   const tx = store.get(req.params[0]);
   if (!tx || tx.riskScore === null) return res.status(404).end();
-  const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: tx.reason, status: tx.status };
+  const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: String(tx.reason).split(" AI: ")[0], status: tx.status };
   if (req.params[1] === "svg") return res.type("image/svg+xml").send(renderCardSvg(card));
   const png = renderCardPng(card);
   if (!png) return res.redirect(302, `/api/alert-card/${tx.txId}.svg`); // native renderer unavailable on this platform

@@ -8,6 +8,8 @@ const { renderCardPng, fraudCaption } = require("./card");
 const { ownerAlertText, zernioError } = require("./providers/zernio");
 
 const COMMANDS = ["APPROVE", "FREEZE", "PUBLISH"];
+/** The deterministic part of the reason: factual, safe for public posts. */
+const publicReason = (tx) => String(tx.reason || "").split(" AI: ")[0];
 /** Potential fraud: risk ≥ 70 or a PENDING_2FA / BLOCK verdict. */
 const isFlagged = (tx) => tx.riskScore >= 70 || tx.originalDecision === "PENDING_2FA" || tx.originalDecision === "BLOCK";
 const round8 = (n) => Math.round(n * 1e8) / 1e8;
@@ -59,6 +61,8 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social, hoo
         splitRatio: final.splitRatio,
         split,
         engine,
+        // What the AI itself said (advisory), kept separately for the dashboard.
+        ai: ai ? { model: riskModel?.name ?? null, decision: ai.decision, riskScore: ai.risk_score, reason: ai.reason, factors: ai.factors } : null,
         onChainContext: {
           sender,
           recipient,
@@ -209,7 +213,8 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social, hoo
     store.transition(tx, "PUBLISHING", "INSTAGRAM_PUBLISH_STARTED");
     log.info("instagram.publish.attempt", { txId: tx.txId, provider: social.name });
     try {
-      const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: tx.reason, status: prior, customNote };
+      // Public card/caption use the factual rules reason only (the AI commentary stays in the dashboard).
+      const card = { riskScore: tx.riskScore, toAddress: tx.toAddress, reason: publicReason(tx), status: prior, customNote };
       const r = await social.publishFraudAlert({
         caption: fraudCaption(card),
         png: social.live ? renderCardPng(card) : null,

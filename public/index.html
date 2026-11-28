@@ -45,11 +45,20 @@
           <p class="form-error" id="formError" hidden></p>
         </form>
       </details>
+      <div class="system">
+        <div class="card-head sub"><h2>System checklist</h2><span class="muted small" id="systemSummary"></span></div>
+        <ul class="checklist" id="checklist"></ul>
+      </div>
     </section>
 
     <section class="card" id="txCard">
       <div class="card-head"><h2>Recent transaction</h2><span class="muted small mono" id="txId"></span></div>
       <div id="tx" class="tx empty"><p>Run a scenario to see the firewall decide.</p></div>
+      <div id="aiPanel" class="ai-panel" hidden></div>
+      <details class="timeline-wrap" id="timelineWrap" hidden>
+        <summary>Event timeline <span class="muted small" id="timelineCount"></span></summary>
+        <ol class="timeline" id="timeline"></ol>
+      </details>
     </section>
 
     <section class="card" id="ownerCard">
@@ -87,7 +96,7 @@
     </section>
   </main>
 
-  <footer class="foot">KaspaGuard inspects transfers <b>before</b> they are signed and broadcast. It cannot reverse a transaction already confirmed on-chain. Not financial advice.</footer>
+  <footer class="foot">KaspaGuard inspects transfers <b>before</b> they are signed and broadcast. It cannot reverse a transaction already confirmed on-chain. Not financial advice. · <span id="lastUpdate"></span></footer>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -117,6 +117,7 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     }
     const tx = target.tx;
     record(tx, "in", replyText, { source, sender: sender?.username || sender?.name || sender?.id || null });
+    const inbound = tx.messages.at(-1); // gets its interpretation attached below
 
     const prompt = tx.instagramPrompt;
     // After a "no", a later clear "yes" still publishes (changed mind or a misread answer).
@@ -145,6 +146,7 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     delete prompt.preset;
     prompt.reply = replyText;
     prompt.interpretedBy = r.engine;
+    inbound.interpretation = { should_post: r.should_post, engine: r.engine, note: r.custom_note || null };
 
     if (r.should_post === null) {
       const reply = `I couldn't tell whether to post the warning for ${tx.txId}. Please reply "yes" or "no".`;
