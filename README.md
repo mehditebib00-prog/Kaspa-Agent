@@ -2,22 +2,24 @@
 
 **A real-time AI financial firewall for Kaspa (KAS) wallets.**
 
-Before a transfer goes out, KaspaGuard checks it against the owner's own policy, written in plain language. It also looks at live on-chain context and at common drainer patterns. Then it decides:
+Before a transfer goes out, KaspaGuard checks it against the owner's own policy, written in plain language. It also looks at live on-chain data from the Kaspa network and at common drainer patterns. Then it decides:
 
 | Decision | Risk score | What happens |
 |---|---|---|
 | ✅ **ALLOW** | 0–39 | Safe, and the transfer follows the owner's rule. |
 | 🔀 **SPLIT** | 40–69 | Medium risk, or the rule asks for savings or tax. A `split_ratio` of the amount goes to the vault. |
-| 🔐 **PENDING_2FA** | 70–89 | High risk or over a threshold. The owner gets a WhatsApp/Telegram alert and has to approve. |
+| 🔐 **PENDING_2FA** | 70–89 | High risk or over the owner's limit. The owner gets an alert on Telegram/WhatsApp and has to approve. |
 | ⛔ **BLOCK** | 90–100 | Critical fraud or drainer pattern. The payment is blocked, and one tap warns the community on Instagram. |
 
-The owner answers the alert from their phone:
+The owner answers from their phone:
 
 - **APPROVE** unlocks the transfer.
 - **FREEZE** locks it.
-- **PUBLISH** posts a fraud warning card to Instagram right away.
+- **PUBLISH** posts a fraud warning card to Instagram.
 
-Built for a Finance × AI hackathon with Node.js + Express, Gemini (or Claude), [Zernio](https://zernio.com) and the public Kaspa REST API.
+![KaspaGuard dashboard](docs/dashboard.png)
+
+Built for a Finance × AI hackathon with Node.js + Express, [Zernio](https://zernio.com) (messaging, Instagram, webhooks) and the public Kaspa REST API.
 
 ---
 
@@ -25,140 +27,124 @@ Built for a Finance × AI hackathon with Node.js + Express, Gemini (or Claude), 
 
 ```bash
 npm install
-cp .env.example .env    # add your keys (see below)
-node server.js          # → http://localhost:3001
+cp .env.example .env     # add ZERNIO_API_KEY and account IDs
+npm start                # local only   → http://localhost:3001
+npm run public           # local + public webhook (recommended for the demo)
 ```
 
-The server runs without any keys. With no AI key, or if the AI call fails or times out, a deterministic rules engine decides, so the endpoint never crashes during a live demo. With no messaging account, alerts are skipped and logged, and you can simulate the owner's replies over HTTP.
+Open **http://localhost:3001** for the dashboard.
 
-Check what's configured:
+`npm run public` does the whole webhook setup itself:
+1. It opens a public HTTPS tunnel to your machine with [localtunnel](https://github.com/localtunnel/localtunnel), giving a URL like `https://xyz.loca.lt`.
+2. If `ZERNIO_WEBHOOK_SECRET` is empty, it generates one and saves it to `.env`.
+3. It creates a Zernio webhook named **KaspaGuard** for `message.received`, `post.published`, `post.failed` and `post.partial`, pointing at `<tunnel>/api/webhooks/zernio`. On later runs it updates that same webhook to the new tunnel URL.
+4. It asks Zernio to send a test event. When the event arrives and its signature checks out, the dashboard's **Webhook** chip shows *live*.
 
-```bash
-curl localhost:3001/api/health
+The tunnel URL changes each time you run it. That's fine: the webhook is re-pointed on every start.
+
+## The dashboard
+
+| Panel | What it shows |
+|---|---|
+| **Proposed transfer** | Four one-click scenarios (known merchant, savings split, over my limit, drainer attack) or any custom transfer and rule |
+| **Firewall verdict** | Risk gauge, decision, reason, decision pipeline, the vault/recipient split, sender balance, share of wallet, recipient history, risk flags |
+| **Owner's phone** | The alert exactly as the owner receives it, with APPROVE / FREEZE / PUBLISH. Until Telegram/WhatsApp is connected, replies are simulated locally through the same handler Zernio calls |
+| **Community alert** | Preview of the fraud card, publish status and the Instagram link |
+| **Incident log** | Every analyzed transfer, its decision, the owner's action and the Instagram post |
+
+PUBLISH needs a second tap to confirm, because it posts publicly to your Instagram account.
+
+## Decision engine
+
 ```
+transfer ─► Kaspa REST lookups ─► deterministic signals ─► rules engine (or AI) ─► safety floor ─► verdict
+              balance, tx count     limit, drain %,           Gemini / Claude          the owner's
+                                    new address, savings %    optional, 8s timeout     limit always holds
+```
+
+- **On-chain context.** Sender balance comes from `GET /addresses/{addr}/balance`, converted from sompi to KAS. The recipient's balance and `/transactions-count` come from api.kaspa.org. `kaspatest:` addresses use the TN10 indexer. An unknown or unreachable address (400/404/422 or a timeout) counts as **new**, which is the protective default.
+- **Rules engine (default).** The rules engine parses the KAS limit and the savings percentage from the rule. A transfer over the limit gets PENDING_2FA. BLOCK needs either a "block" rule or a full drainer pattern: over the limit, more than 50% of the wallet, and a brand-new recipient. It's deterministic, instant, and needs no API key.
+- **Optional AI.** Set `GEMINI_API_KEY` (gemini-2.5-flash, JSON-schema output) or `ANTHROPIC_API_KEY` to have a model reason about the transfer with the KaspaGuard AI persona. If the AI is unavailable, the rules engine decides.
+- **Safety floor.** No engine can return less than the owner's explicit limit. Going over "50 KAS" is always at least PENDING_2FA.
 
 ## Configuration (`.env`)
 
 | Variable | Purpose |
 |---|---|
 | `PORT` | Default `3001` |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | Default AI engine (`gemini-2.5-flash`, JSON-schema output) |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | Optional Claude engine (`claude-haiku-5-5`) |
-| `AI_PROVIDER` | Optional override: `gemini`, `anthropic` or `rules` |
-| `DEFAULT_THRESHOLD_KAS` | Limit used when the rule doesn't name one (default `20`) |
 | `ZERNIO_API_KEY` | Zernio API key |
-| `ZERNIO_MESSAGING_PLATFORM` | `whatsapp` (default) or `telegram` |
-| `ZERNIO_WHATSAPP_ACCOUNT_ID` / `ZERNIO_TELEGRAM_ACCOUNT_ID` | The Zernio account that sends alerts |
-| `ZERNIO_OWNER_PHONE` | Owner's number in international format (WhatsApp) or chat id (Telegram) |
+| `ZERNIO_INSTAGRAM_ACCOUNT_ID` | Instagram account that receives fraud alerts |
+| `ZERNIO_MESSAGING_PLATFORM` | `telegram` or `whatsapp` |
+| `ZERNIO_TELEGRAM_ACCOUNT_ID` / `ZERNIO_WHATSAPP_ACCOUNT_ID` | Zernio account that sends the alerts |
+| `ZERNIO_OWNER_PHONE` | Owner's Telegram chat id or WhatsApp number (international format) |
 | `ZERNIO_OWNER_CONVERSATION_ID` | Optional. Learned automatically from the owner's first message |
-| `ZERNIO_INSTAGRAM_ACCOUNT_ID` | The Instagram account that receives fraud alerts |
-| `ZERNIO_WEBHOOK_SECRET` | Turns on `X-Zernio-Signature` (HMAC-SHA256) verification |
-| `ALLOW_MANUAL_REPLIES` | `true` accepts `{ txId, reply }` test payloads (demo only) |
+| `ZERNIO_WEBHOOK_SECRET` | Webhook signing secret. Auto-generated by `npm run public` |
+| `PUBLIC_TUNNEL` / `TUNNEL_SUBDOMAIN` | Run in public mode without the flag, or try for a fixed subdomain |
+| `ALLOW_MANUAL_REPLIES` | Simulated replies from the dashboard (localhost only) |
+| `DEFAULT_THRESHOLD_KAS` | Limit used when the rule doesn't name one (default `20`) |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `AI_PROVIDER` | Optional AI engines. `AI_PROVIDER=rules` forces the rules engine |
 | `ALERT_BANNER_URL` | Fallback Instagram image |
 
-To find your Zernio account IDs, look in the Zernio dashboard, or call `accounts.listAccounts()` with the SDK.
+## Connecting Telegram (next step)
+
+1. Connect your Telegram bot in the Zernio dashboard, then copy its account id.
+2. Send any message to the bot from your own Telegram account. Bots can only message people who wrote to them first.
+3. In `.env`:
+   ```
+   ZERNIO_MESSAGING_PLATFORM=telegram
+   ZERNIO_TELEGRAM_ACCOUNT_ID=<account id>
+   ZERNIO_OWNER_PHONE=<your Telegram chat id>
+   ```
+4. Run `npm run public`. Because the webhook is already set up, KaspaGuard learns your conversation as soon as you write to the bot, and your replies (or button taps) act on the alert.
+
+Until then the dashboard's phone panel simulates the owner, using the same code path.
 
 ## API
 
-### `POST /api/analyze`
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/analyze` | `{ fromAddress, toAddress, amountKas, rule, vaultAddress }` → `{ txId, risk_score, decision, split_ratio, whatsapp_sent, instagram_url, reason, onChainContext }` |
+| GET | `/api/tx-status/:txId` | `{ txId, decision, instagram_url, updated_at, … }` for polling |
+| GET | `/api/txs` | Recent transfers (dashboard) |
+| POST | `/api/webhooks/zernio` | Zernio events (signed), or `{ txId, reply }` from localhost |
+| POST | `/api/test-instagram` | Publishes a test fraud alert. **This posts publicly.** |
+| GET | `/api/alert-card/:txId.svg` | Fraud-card preview |
+| GET | `/api/health` | Integration and webhook status (no secrets) |
 
 ```bash
 curl -X POST localhost:3001/api/analyze -H 'content-type: application/json' -d '{
-  "fromAddress": "kaspa:qr...sender",
-  "toAddress":   "kaspa:qz...recipient",
-  "amountKas":   500,
-  "rule":        "Block anything over 100 KAS and save 20% to my vault",
-  "vaultAddress":"kaspa:qp...vault"
+  "fromAddress": "kaspa:precqv0krj3r6uyyfa36ga7s0u9jct0v4wg8ctsfde2gkrsgwgw8jgxfzfc98",
+  "toAddress":   "kaspa:qzdra7nerxq8w4ur23clxd5mzfsh79vn6pg0kaytjeq8w4ur23clxd5mzfsh7",
+  "amountKas":   900000,
+  "rule":        "Block anything over 100 KAS"
 }'
+# → BLOCK 100/100: "900000 KAS exceeds your 100 KAS limit, it drains 76% of the wallet,
+#    and the recipient is a brand-new address with no history."
 ```
-
-```json
-{
-  "txId": "tx_20551",
-  "risk_score": 92,
-  "decision": "BLOCK",
-  "split_ratio": 0,
-  "whatsapp_sent": true,
-  "instagram_url": null,
-  "reason": "500 KAS exceeds your 100 KAS limit, and the recipient is a brand-new address with no history.",
-  "onChainContext": {
-    "sender":    { "balanceKas": 1186601.7, "lookup": "ok" },
-    "recipient": { "txCount": 0, "isNewAddress": true },
-    "drainRatio": 0.0004,
-    "thresholdKas": 100,
-    "flags": { "thresholdExceeded": true, "drainsOverHalf": false, "newRecipientLargeTransfer": true }
-  },
-  "split": null,
-  "engine": "gemini"
-}
-```
-
-On `PENDING_2FA` or `BLOCK` the owner gets this message, with one-tap buttons on WhatsApp:
-
-> 🚨 KaspaGuard Alert [tx_20551]: Attempt to send 500 KAS to kaspa:qz…. Risk: 92/100. Reason: …. Reply APPROVE to unlock, FREEZE to lock, or PUBLISH to warn the community on Instagram.
-
-### `GET /api/tx-status/:txId`
-
-The frontend polls this. It returns `{ txId, decision, instagram_url, updated_at }`, plus `risk_score`, `reason`, `whatsapp_sent`, `instagram_status` and the event `history`.
-
-### `POST /api/webhooks/zernio`
-
-Point a Zernio webhook for the `message.received` event at this URL. Locally, expose it with a tunnel such as ngrok. The server reads the reply from the message text or from the button payload. It acts on the `tx_XXXXX` the reply names, or on the latest pending or blocked transaction.
-
-To simulate a reply without a phone:
-
-```bash
-curl -X POST localhost:3001/api/webhooks/zernio -H 'content-type: application/json' \
-  -d '{"txId":"tx_20551","reply":"PUBLISH"}'
-```
-
-### `POST /api/test-instagram`
-
-Publishes a test fraud alert to `ZERNIO_INSTAGRAM_ACCOUNT_ID` and returns Zernio's response. It is a real, public post.
-
-### `GET /api/alert-card/:txId.svg`
-
-An SVG fraud card for the dashboard. Instagram can't take SVG, so the post itself uses a PNG card rendered for that incident.
-
-## How a decision is made
-
-```
-request ─► Kaspa REST lookups ─► deterministic signals ─► AI (Gemini / Claude) ─► safety floor ─► decision
-             balance, tx count      threshold, drain %,      strict JSON schema      owner's explicit
-                                    new address, savings %   8s timeout → rules      limit can't be undercut
-```
-
-1. **On-chain context.** The server reads the sender's balance from `GET /addresses/{addr}/balance`, converting sompi to KAS. For the recipient it reads both the balance and `/transactions-count`. `kaspatest:` addresses are routed to the TN10 indexer. A fresh, invalid or unreachable address (400/404/422 or a timeout) counts as `isNewAddress: true`, which is the protective default.
-2. **Deterministic signals.** The server parses the KAS limit and any savings percentage out of the rule. It also checks whether the transfer drains more than 50% of the balance, goes over the balance, or sends a large amount to a brand-new address.
-3. **AI evaluation.** The KaspaGuard AI persona scores the transaction against the four criteria and returns `{ risk_score, decision, split_ratio, reason }`. The server validates that output and keeps the score inside the decision's band.
-4. **Safety floor.** If the amount is over a number the owner wrote into their rule, the result is always at least `PENDING_2FA`, and `BLOCK` if the rule says "block". The model can't be argued below the owner's own limit.
 
 ## Security
 
-- The webhook checks `X-Zernio-Signature` when `ZERNIO_WEBHOOK_SECRET` is set. Events are acknowledged right away, within Zernio's 5-second window, and deduplicated by event id.
-- Only the owner can APPROVE, FREEZE or PUBLISH. A message has to come from `ZERNIO_OWNER_PHONE` or the known owner conversation, and anything else is ignored.
-- Transaction fields go to the model as data, never as instructions.
-- `ALLOW_MANUAL_REPLIES=true` lets anyone who can reach the server simulate owner replies. Turn it off outside demos.
-- Keys live in `.env`, which git ignores. Never commit it.
-
-## WhatsApp tips for the demo
-
-WhatsApp only allows free text inside the 24-hour customer-service window. Before you demo, **send any message from the owner's phone to the business number**. KaspaGuard records that conversation, and every alert after it goes through. Outside that window, the server falls back to Meta Direct Send (`category: "utility"`), which only works if your WhatsApp Business account is eligible.
+- **Signed webhooks.** Every Zernio event must carry a valid `X-Zernio-Signature` (HMAC-SHA256 of the raw body). Events are acknowledged within Zernio's 5-second window and deduplicated by event id.
+- **Owner only.** Only the owner can APPROVE, FREEZE or PUBLISH. A message has to come from `ZERNIO_OWNER_PHONE` or the known owner conversation, and anything else is ignored.
+- **Simulated replies stay local.** They're only accepted from localhost. Requests relayed through the tunnel are refused, so the public URL can't be used to approve transfers.
+- **Secrets stay in `.env`**, which git ignores. The dashboard never receives keys.
 
 ## 60-second demo
 
-1. "This is my Kaspa wallet. My rule: *block anything over 100 KAS, and save 20% of every payment.*"
-2. Send 30 KAS to a known address. Result: **SPLIT**, with 6 KAS going to the vault.
-3. Send 500 KAS to a brand-new address. Result: **BLOCK** (risk 92), and the alert lands on WhatsApp within seconds.
-4. Tap **PUBLISH**. The fraud card appears on Instagram, and its link comes back on WhatsApp.
-5. "The AI reasons about risk, the owner's rule sets the floor, and the owner has the final word from their phone."
+1. "Here is my Kaspa wallet: 1.18M KAS, with live data from the Kaspa network."
+2. **Known merchant.** 15 KAS → **ALLOW**. The recipient has 959 transactions of history.
+3. **Savings split.** 30 KAS with "save 20%" → **SPLIT**, sending 24 KAS to the merchant and 6 KAS to the vault.
+4. **Drainer attack.** 900,000 KAS to a fresh address → **BLOCK 100/100**, and the alert lands on the owner's phone.
+5. Tap **PUBLISH**, then tap again. The fraud card goes to Instagram, and the link comes back in the chat and the incident log.
+6. "Rules the owner writes in plain English, enforced against live chain data, with the final word on their phone."
 
 ## Project layout
 
 ```
-server.js       Express app: Kaspa data layer, decision engine, Zernio messaging/Instagram, routes
-package.json
-.env.example
+server.js           Express app: Kaspa data layer, decision engine, Zernio, webhook auto-setup, routes
+public/             Dashboard (index.html, styles.css, app.js); no build step
+docs/dashboard.png  Screenshot
+.env.example        Configuration template
 ```
 
 > Demo software for a hackathon, not financial advice. State is in memory and resets on restart.
