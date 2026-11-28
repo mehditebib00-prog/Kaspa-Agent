@@ -73,6 +73,9 @@ const config = {
   // Poll the Zernio Telegram inbox for replies (ms). Safety net when the webhook tunnel is down. 0 = off.
   inboxPollMs: num("INBOX_POLL_MS", 5000),
 
+  // Mainnet explorer link for broadcast transactions (testnet transactions get no link).
+  explorerTxUrl: env("KASPA_EXPLORER_TX_URL", "https://explorer.kaspa.org/txs/"),
+
   publicTunnel: bool("PUBLIC_TUNNEL", false),
   tunnelSubdomain: env("TUNNEL_SUBDOMAIN"),
 };

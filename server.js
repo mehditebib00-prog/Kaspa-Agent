@@ -28,6 +28,7 @@ const { createFirewall } = require("./src/firewall");
 const { createFraudDesk } = require("./src/fraud-desk");
 const { createReplyInterpreter } = require("./src/interpret");
 const { createInboxPoller } = require("./src/inbox-poller");
+const { createWalletBridge } = require("./src/wallet");
 const { renderCardSvg, renderCardPng, fraudCaption } = require("./src/card");
 const { SCENARIOS } = require("./src/fixtures");
 const { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, ZernioTelegramGroupChannel, syncWebhook, zernioError } = require("./src/providers/zernio");
@@ -54,6 +55,7 @@ const riskModel = createRiskModel(config.ai);
 const group = zernio && z.telegramAccountId ? new ZernioTelegramGroupChannel({ client: zernio, accountId: z.telegramAccountId }) : new SimulatedGroupChannel();
 const hooks = { groupLive: group.live };
 const firewall = createFirewall({ config, store, kaspa, riskModel, notifier, social, hooks });
+const wallet = createWalletBridge({ store, kaspa, explorerTxUrl: config.explorerTxUrl });
 const desk = createFraudDesk({ store, firewall, group, interpreter: createReplyInterpreter(config.ai), allowedSenders: z.telegramAllowedSenders });
 hooks.onFlagged = desk.onFlagged;
 hooks.onInstagramUrl = desk.onInstagramUrl;
@@ -157,6 +159,7 @@ const dashboardView = (tx) => ({
   ai: tx.ai,
   instagram: tx.instagram,
   instagram_prompt: tx.instagramPrompt,
+  on_chain: tx.onChain,
   messages: tx.messages,
   history: tx.history,
   created_at: tx.createdAt,
@@ -176,6 +179,7 @@ const limits = {
   analyze: rateLimit({ name: "analyze", windowMs: 60_000, max: 30 }),
   webhook: rateLimit({ name: "webhook", windowMs: 60_000, max: 120 }),
   testInstagram: rateLimit({ name: "test-instagram", windowMs: 10 * 60_000, max: 3 }),
+  wallet: rateLimit({ name: "wallet", windowMs: 60_000, max: 30 }),
 };
 
 app.get("/api/health", (_req, res) => {
@@ -224,6 +228,24 @@ app.get("/api/tx-status/:txId", (req, res) => {
   const tx = store.get(req.params.txId);
   if (!tx) return res.status(404).json({ error: "Unknown txId" });
   res.json(statusResponse(tx));
+});
+
+// ── Kasware wallet bridge: release allowed transfers, record + verify the broadcast ──
+app.get("/api/txs/:txId/release", limits.wallet, (req, res) => {
+  if (!isTxId(req.params.txId)) return res.status(400).json({ error: "Malformed txId" });
+  const tx = store.get(req.params.txId);
+  if (!tx) return res.status(404).json({ error: "Unknown txId" });
+  const r = wallet.release(tx);
+  res.status(r.ok ? 200 : 409).json(r);
+});
+
+app.post("/api/txs/:txId/broadcast", limits.wallet, (req, res) => {
+  if (!isTxId(req.params.txId)) return res.status(400).json({ error: "Malformed txId" });
+  const tx = store.get(req.params.txId);
+  if (!tx) return res.status(404).json({ error: "Unknown txId" });
+  const r = wallet.recordBroadcast(tx, req.body?.txIds);
+  if (!r.ok) log.warn("wallet.broadcast.rejected", { txId: tx.txId, code: r.code, client: clientId(req) });
+  res.status(r.ok ? 200 : r.code === "NOT_RELEASABLE" ? 409 : 400).json(r);
 });
 
 app.get("/api/txs", (_req, res) => {

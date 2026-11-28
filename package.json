@@ -8,7 +8,7 @@
     "setup": "node scripts/setup.js",
     "start": "node server.js",
     "public": "node server.js --public",
-    "test": "node --test --test-concurrency=1 test/risk.test.js test/firewall.test.js test/fraud-desk.test.js test/http.test.js"
+    "test": "node --test --test-concurrency=1 test/risk.test.js test/firewall.test.js test/fraud-desk.test.js test/wallet.test.js test/http.test.js"
   },
   "engines": {
     "node": ">=20"

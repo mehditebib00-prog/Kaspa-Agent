@@ -9,11 +9,12 @@ const TRANSITIONS = {
   FROZEN: ["PUBLISHING"],
   PUBLISHING: ["PUBLISHED", "PUBLISH_FAILED"],
   PUBLISH_FAILED: ["PUBLISHING"], // retry
-  ALLOWED: [],
+  ALLOWED: ["BROADCAST"], // signed & broadcast by the owner's wallet (Kasware)
+  BROADCAST: [],
   PUBLISHED: [],
   FAILED: [],
 };
-const FINAL = new Set(["ALLOWED", "PUBLISHED", "FAILED"]);
+const FINAL = new Set(["BROADCAST", "PUBLISHED", "FAILED"]);
 
 class TransitionError extends Error {
   constructor(from, to) {
@@ -68,6 +69,7 @@ function createStore() {
       instagram: { postId: null, url: null, status: null, error: null, simulated: false, mediaUrl: null },
       messages: [], // owner conversation transcript for this transaction (outbound + inbound)
       instagramPrompt: null, // Telegram "post on Instagram?" decision: ASKED | APPROVED | DECLINED
+      onChain: null, // after the wallet broadcasts: { txIds, verification, checks, explorerUrls }
       history: [{ at: now, event: "CREATED" }],
       processedWebhookIds: [],
       createdAt: now,

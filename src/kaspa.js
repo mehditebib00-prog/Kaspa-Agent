@@ -49,7 +49,26 @@ function createKaspaClient({ mainnetApi, testnetApi, timeoutMs, useFixtures, fet
     };
   }
 
-  return { getSender, getRecipient };
+  /** Look up a transaction on the network the address belongs to. */
+  async function getTransaction(txId, addressForNetwork) {
+    const base = apiFor(addressForNetwork);
+    try {
+      const res = await fetchImpl(`${base}/transactions/${txId}?inputs=false&outputs=true&resolve_previous_outpoints=no`, { signal: AbortSignal.timeout(timeoutMs) });
+      if (res.status === 404) return { found: false };
+      if (!res.ok) return { found: false, error: `HTTP ${res.status}` };
+      const tx = await res.json();
+      return {
+        found: true,
+        accepted: Boolean(tx.is_accepted),
+        payload: tx.payload || "",
+        outputs: (tx.outputs || []).map((o) => ({ address: o.script_public_key_address, sompi: Number(o.amount) })),
+      };
+    } catch (e) {
+      return { found: false, error: e.name === "TimeoutError" ? "timeout" : "network error" };
+    }
+  }
+
+  return { getSender, getRecipient, getTransaction };
 }
 
 module.exports = { createKaspaClient };
