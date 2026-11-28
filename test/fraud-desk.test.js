@@ -236,3 +236,26 @@ test("approving a held transfer closes its Instagram question", async () => {
   assert.equal(r.txId, crit.txId, "plain yes binds to the only open alert");
   assert.equal(posts.length, 1);
 });
+
+test("guard: questions are never yes/no; a yes with a negation is a conflict", () => {
+  const { guard } = require("../src/interpret");
+  assert.equal(guard("hmm, who sent this?", { should_post: false, custom_note: "" }).should_post, null);
+  assert.equal(guard("can you post it?", { should_post: true, custom_note: "" }).should_post, true, "explicit 'post' in a question still counts");
+  assert.equal(guard("yes but don't post yet", { should_post: true, custom_note: "" }).should_post, null);
+  assert.equal(guard("no", { should_post: false, custom_note: "" }).should_post, false);
+});
+
+test("after a no, a later clear yes still publishes (changed mind)", async () => {
+  const { firewall, desk, posts, groupMsgs } = setup();
+  const tx = await firewall.analyze(scenario("critical"));
+  await desk.handleReply({ text: "no", source: "telegram-inbox" });
+  assert.equal(tx.instagramPrompt.status, "DECLINED");
+  const r = await desk.handleReply({ text: "actually yes, post it", source: "telegram-inbox" });
+  assert.equal(r.should_post, true);
+  assert.equal(r.txId, tx.txId);
+  assert.equal(posts.length, 1);
+  assert.equal(tx.status, "PUBLISHED");
+  assert.match(groupMsgs.at(-1), /posted on Instagram/);
+  const stillNo = await desk.handleReply({ text: "no", txId: tx.txId, source: "telegram-inbox" });
+  assert.equal(stillNo.duplicate, true);
+});

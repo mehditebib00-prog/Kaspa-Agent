@@ -40,7 +40,7 @@ const config = {
     // A Groq key (gsk_…) pasted into GEMINI_API_KEY is routed to Groq instead of Google.
     geminiKey: env("GEMINI_API_KEY").startsWith("gsk_") ? "" : env("GEMINI_API_KEY"),
     groqKey: env("GROQ_API_KEY") || (env("GEMINI_API_KEY").startsWith("gsk_") ? env("GEMINI_API_KEY") : ""),
-    groqModel: env("GROQ_MODEL", "llama-3.3-70b-versatile"),
+    groqModel: env("GROQ_MODEL", "openai/gpt-oss-120b"),
     geminiModel: env("GEMINI_MODEL", "gemini-2.5-flash"),
     anthropicKey: env("ANTHROPIC_API_KEY"),
     anthropicModel: env("ANTHROPIC_MODEL", "claude-haiku-5-5"),

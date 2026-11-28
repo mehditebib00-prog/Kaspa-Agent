@@ -92,7 +92,9 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
       const tx = store.list().find((t) => t.instagramPrompt?.alertMessageId && String(t.instagramPrompt.alertMessageId) === String(quotedMessageId));
       if (tx) return { tx };
     }
-    const open = store.list().filter((t) => t.instagramPrompt?.status === PENDING);
+    let open = store.list().filter((t) => t.instagramPrompt?.status === PENDING);
+    // Nothing pending: a reply may be a change of mind on the most recent declined alert.
+    if (!open.length) open = store.list().filter((t) => t.instagramPrompt?.status === "DECLINED").slice(0, 1);
     if (open.length === 1) return { tx: open[0] };
     if (!open.length) return { error: "NO_OPEN_ALERT", reply: "There is no open fraud alert waiting for an Instagram decision." };
     const ids = open.slice(0, 5).map((t) => t.txId);
@@ -117,16 +119,30 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     record(tx, "in", replyText, { source, sender: sender?.username || sender?.name || sender?.id || null });
 
     const prompt = tx.instagramPrompt;
+    // After a "no", a later clear "yes" still publishes (changed mind or a misread answer).
+    let changedMind = false;
+    if (prompt.status === "DECLINED") {
+      const again = await interpreter.interpret({ text: replyText, txId: tx.txId, riskScore: tx.riskScore, decision: tx.decision });
+      if (again.should_post === true) {
+        changedMind = true;
+        prompt.status = PENDING;
+        prompt.preset = again;
+        store.touch(tx, "INSTAGRAM_DECISION_REOPENED");
+      }
+    }
     if (prompt.status !== PENDING) {
       const reply =
         prompt.status === "APPROVED"
           ? `${tx.txId}: already handled. ${tx.instagram?.url ? `Post: ${tx.instagram.url}` : "The Instagram warning was published or is in progress."}`
-          : `${tx.txId}: you already chose not to post. Send "PUBLISH ${tx.txId}" if you change your mind.`;
+          : prompt.status === "CLOSED"
+            ? `${tx.txId}: this transfer was approved, so no fraud warning will be posted.`
+            : `${tx.txId}: you chose not to post. Reply "yes" to this alert if you change your mind.`;
       await post(tx, reply, "group-info", opts);
       return { ok: true, duplicate: true, txId: tx.txId, reply, instagram_url: tx.instagram?.url ?? null };
     }
 
-    const r = await interpreter.interpret({ text: replyText, txId: tx.txId, riskScore: tx.riskScore, decision: tx.decision });
+    const r = changedMind ? prompt.preset : await interpreter.interpret({ text: replyText, txId: tx.txId, riskScore: tx.riskScore, decision: tx.decision });
+    delete prompt.preset;
     prompt.reply = replyText;
     prompt.interpretedBy = r.engine;
 
