@@ -214,13 +214,14 @@ test("AI provider selection: explicit choice, then Anthropic > Gemini > Groq", (
 test("a gsk_ key in GEMINI_API_KEY is routed to Groq", () => {
   const saved = { g: process.env.GEMINI_API_KEY, q: process.env.GROQ_API_KEY };
   process.env.GEMINI_API_KEY = "gsk_test_not_real";
-  delete process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = ""; // set (empty) so dotenv can't load a real key from .env
   delete require.cache[require.resolve("../src/config")];
   const { config } = require("../src/config");
   assert.equal(config.ai.geminiKey, "");
   assert.equal(config.ai.groqKey, "gsk_test_not_real");
   process.env.GEMINI_API_KEY = saved.g ?? "";
   if (saved.q !== undefined) process.env.GROQ_API_KEY = saved.q;
+  else delete process.env.GROQ_API_KEY;
   delete require.cache[require.resolve("../src/config")];
 });
 
