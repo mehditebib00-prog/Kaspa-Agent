@@ -15,6 +15,39 @@ KaspaGuard inspects a transfer **before it is signed and broadcast**. It looks a
 
 > KaspaGuard never holds keys and never moves funds. It cannot reverse a transaction that is already on-chain: it protects **before** execution.
 
+## For judges: run it in 2 minutes
+
+Requires **Node.js 20+** and git, on Windows, macOS or Linux. CI tests every commit on all three.
+
+```bash
+git clone https://github.com/mehditebib00-prog/Kaspa-Agent.git
+cd Kaspa-Agent
+npm install
+npm run setup      # checks Node, creates .env
+npm start          # → open http://localhost:3001
+```
+
+**Without any keys,** everything runs in demo mode:
+- click the four scenario buttons (SAFE / SAVINGS / MEDIUM / CRITICAL);
+- answer the simulated Telegram alert in the phone panel ("yes", "non", "yes, note: …");
+- open http://localhost:3001/#mock-kasware to see the wallet flow without installing Kasware.
+
+**With the live bots** (Groq AI, our Telegram group, Instagram):
+1. Put the `.env` file the team sent you privately into the `Kaspa-Agent` folder, replacing the generated one, then run `npm start`.
+2. The startup checklist should show ✓ for AI, Zernio, Telegram group and Instagram.
+3. Ask the team to add you to the **KASPA** Telegram group. Run the CRITICAL scenario, and the fraud alert appears in the group. **Reply to that message** with `yes` or `no`, optionally adding a note: `yes, note: …`.
+4. A "yes" publishes a real fraud-warning post on the team's Instagram. Its link comes back in Telegram and on the dashboard.
+
+Your instance and the team's can run at the same time: each one only answers replies to its own alerts. You don't need `npm run public`, because replies arrive by polling the Zernio inbox.
+
+**With a real wallet:** install [Kasware](https://kasware.xyz), switch it to **Testnet-10**, fund it from https://faucet-tn10.kaspanet.io, then click **Connect Kasware** in the dashboard.
+
+**Troubleshooting:**
+- *Port 3001 in use:* add `PORT=3002` to `.env`.
+- *Node too old:* `npm run setup` tells you.
+- *Behind a proxy that blocks api.kaspa.org or api.groq.com:* the demo scenarios still work from built-in fixtures, and AI falls back to the rules engine.
+- *Self-check:* `npm test` (55 offline tests) and `node scripts/smoke.js` (boots the server and runs the whole demo).
+
 ![KaspaGuard dashboard](docs/dashboard.png)
 
 ---
@@ -46,7 +79,7 @@ At startup the server prints a checklist of what's live and how to enable the re
 | then `npm run public` | Public URL and an automatic, signed Zernio webhook |
 
 ```bash
-npm test                  # 41 tests, fully offline
+npm test                  # 55 tests, fully offline
 node scripts/smoke.js     # boots the real server with no keys and runs the whole demo over HTTP
 ```
 
