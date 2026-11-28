@@ -105,6 +105,7 @@ async function signAndSend(txId) {
       const r = await (await fetch(`/api/txs/${txId}/broadcast`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ txIds: ids }) })).json();
       if (!r.ok) throw new Error(r.error || "Could not record the broadcast");
     }
+    if (typeof profileCache !== "undefined") profileCache.delete(wallet.address);
     await refreshWallet();
     await refresh(true);
   } catch (e) {
@@ -137,7 +138,8 @@ function renderWalletCard() {
     <div class="wallet-bal">${wallet.balanceKas == null ? "—" : `${wallet.balanceKas.toLocaleString("en-US", { maximumFractionDigits: 8 })} KAS`}</div>
     ${wallet.mock ? `<p class="wallet-note warn">Mock wallet for demos: nothing is signed or broadcast.</p>` : mainnet ? `<p class="wallet-note warn">Mainnet: transfers sent from here move real KAS.</p>` : `<p class="wallet-note">Testnet wallet: test KAS only.</p>`}
     <div class="wallet-btns"><button class="btn primary small" id="useWalletBtn">Send with KaspaGuard</button><button class="btn small" id="walletRefreshBtn">Refresh</button></div>
-    ${wallet.error ? `<p class="wallet-error">${esc(wallet.error)}</p>` : ""}`;
+    ${wallet.error ? `<p class="wallet-error">${esc(wallet.error)}</p>` : ""}
+    <div id="acctBox"></div>`;
   $("#useWalletBtn").onclick = useWalletInForm;
   $("#walletRefreshBtn").onclick = refreshWallet;
   $("#customSummary").textContent = "Send with KaspaGuard";
@@ -189,6 +191,7 @@ function renderWalletAction() {
 function renderWalletPanels() {
   renderWalletCard();
   renderWalletAction();
+  if (typeof renderAccountAnalysis === "function") renderAccountAnalysis();
 }
 
 // Re-connect silently if the site was already approved in Kasware (no popup on page load).

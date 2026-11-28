@@ -133,6 +133,7 @@ function evaluateDeterministic(input, ctx, cfg) {
   else if (floor === "PENDING_2FA") reason = `Owner approval required: ${joinList(top)}.`;
   else if (floor === "SPLIT" && policy.savingsRatio) reason = `Your savings rule routes ${pct(splitRatio)} of this payment to your vault.`;
   else if (floor === "SPLIT") reason = `Medium risk (${joinList(top)}); ${pct(splitRatio)} is routed to your vault.`;
+  else if (factors.length) reason = `Within your policy; minor signals only: ${joinList(top)}.`;
   else reason = "Within your policy: no drain, history or threshold risk detected.";
 
   return {

@@ -336,6 +336,7 @@ function renderAll() {
   renderPhone();
   renderLog();
   if (typeof renderWalletPanels === "function") renderWalletPanels();
+  if (typeof renderAnalysisPanels === "function") renderAnalysisPanels();
 }
 
 // ── Events ────────────────────────────────────────────────────────────────

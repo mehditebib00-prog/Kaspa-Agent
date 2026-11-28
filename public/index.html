@@ -42,6 +42,7 @@
         <form id="form" autocomplete="off">
           <label><span>From (your wallet)</span><input name="fromAddress" spellcheck="false" /></label>
           <label><span>To</span><input name="toAddress" spellcheck="false" /></label>
+          <div id="toCheck" class="to-check" hidden></div>
           <label><span>Amount</span><div class="suffix"><input name="amountKas" inputmode="decimal" /><span>KAS</span></div></label>
           <label><span>Your rule <span class="muted">(plain language)</span></span><textarea name="rule" rows="2" placeholder="e.g. Block anything over 100 KAS"></textarea></label>
           <label><span>Vault address <span class="muted">(optional)</span></span><input name="vaultAddress" spellcheck="false" /></label>
@@ -59,6 +60,7 @@
       <div class="card-head"><h2>Recent transaction</h2><span class="muted small mono" id="txId"></span></div>
       <div id="tx" class="tx empty"><p>Run a scenario to see the firewall decide.</p></div>
       <div id="walletAction" class="wallet-action" hidden></div>
+      <div id="recipientCheck" class="fraud-panel" hidden></div>
       <div id="aiPanel" class="ai-panel" hidden></div>
       <details class="timeline-wrap" id="timelineWrap" hidden>
         <summary>Event timeline <span class="muted small" id="timelineCount"></span></summary>
@@ -104,5 +106,6 @@
   <footer class="foot">KaspaGuard inspects transfers <b>before</b> they are signed and broadcast. It cannot reverse a transaction already confirmed on-chain. Not financial advice. · <span id="lastUpdate"></span></footer>
   <script src="/app.js"></script>
   <script src="/wallet.js"></script>
+  <script src="/analysis.js"></script>
 </body>
 </html>

@@ -251,3 +251,38 @@ td a { color: var(--kas); }
 .wallet-action .btn { width: 100%; margin-top: 6px; }
 .wallet-action a { color: var(--kas); }
 .wallet-error { color: var(--block); font-size: 12px; margin-top: 6px; }
+
+/* Recipient fraud check */
+.fraud-panel { margin-top: 14px; border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px; background: var(--bg); }
+.fraud-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fraud-head b { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
+.fraud-head span { font-size: 11px; color: var(--ink-3); }
+.fraud-main { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; margin: 8px 0; }
+.fraud-pct { font-size: 34px; font-weight: 900; line-height: 1; }
+.fraud-pct small { display: block; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 700; margin-top: 4px; }
+.fraud-meter { height: 10px; border-radius: 6px; background: linear-gradient(90deg, var(--allow) 0%, var(--twofa) 50%, var(--block) 100%); position: relative; opacity: 0.85; }
+.fraud-meter i { position: absolute; top: -4px; width: 4px; height: 18px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px var(--bg); transform: translateX(-2px); transition: left 0.8s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fraud-meter-legend { display: flex; justify-content: space-between; font-size: 10px; color: var(--ink-3); margin-top: 4px; }
+.sig { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.sig li::before { margin-right: 6px; font-weight: 900; }
+.sig li.r::before { content: "▲"; color: var(--block); }
+.sig li.t::before { content: "▼"; color: var(--allow); }
+.sig li.n::before { content: "•"; color: var(--ink-3); }
+.fraud-foot { font-size: 11px; color: var(--ink-3); margin: 8px 0 0; }
+.to-check { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; background: var(--bg); }
+.to-check b { font-size: 15px; }
+
+/* Account analysis */
+.acct { margin-top: 12px; }
+.acct summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.acct-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.acct-grid div { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+.acct-grid dt { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-3); }
+.acct-grid dd { margin: 1px 0 0; font-weight: 700; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acct-txs { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; max-height: 210px; overflow-y: auto; scrollbar-width: thin; }
+.acct-txs li { display: grid; grid-template-columns: 54px 16px 1fr auto; gap: 6px; align-items: center; font-size: 11.5px; padding: 5px 6px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); }
+.acct-txs .in { color: var(--allow); font-weight: 900; }
+.acct-txs .out { color: var(--block); font-weight: 900; }
+.acct-txs .self { color: var(--ink-3); font-weight: 900; }
+.acct-txs a, .acct-txs span.cp { font-family: "JetBrains Mono", monospace; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.acct-txs b { font-family: "JetBrains Mono", monospace; }
