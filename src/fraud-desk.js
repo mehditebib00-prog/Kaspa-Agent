@@ -31,8 +31,9 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     firewall.record(tx, direction, text, { channel: "telegram-group", ...meta });
   }
 
-  async function post(tx, text, kind) {
-    const r = await group.send(text);
+  /** simulateOnly: replies typed in the dashboard/test input never post into the real Telegram group. */
+  async function post(tx, text, kind, { simulateOnly = false } = {}) {
+    const r = simulateOnly ? { sent: false, simulated: true } : await group.send(text);
     if (tx) record(tx, "out", text, { kind, simulated: r.simulated, delivered: r.sent });
     if (!r.sent && !r.simulated) log.warn("group.send.failed", { txId: tx?.txId, error: r.error });
     return r;
@@ -70,7 +71,7 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
 
   /** Hook: the Instagram permalink arrived after publishing. */
   async function onInstagramUrl(tx, url) {
-    if (tx.instagramPrompt?.status === "APPROVED") await post(tx, `🔗 ${tx.txId} Instagram fraud warning is live: ${url}`, "group-confirmation");
+    if (tx.instagramPrompt?.status === "APPROVED") await post(tx, `🔗 ${tx.txId} Instagram fraud warning is live: ${url}`, "group-confirmation", { simulateOnly: tx.instagramPrompt.viaSimulation });
   }
 
   /** Is this Telegram sender allowed to decide? Empty allowlist = anyone in the connected private group. */
@@ -104,11 +105,12 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
    */
   async function handleReply({ text, txId, quotedMessageId, source, sender }) {
     const replyText = String(text || "").trim().slice(0, 1000);
+    const opts = { simulateOnly: source === "simulated" };
     if (!replyText) return { ok: false, code: "EMPTY_REPLY", reply: "Empty reply." };
     const explicitId = txId || replyText.match(/\btx_\d{5}\b/i)?.[0]?.toLowerCase() || null;
     const target = resolveTarget({ txId: explicitId, quotedMessageId });
     if (!target.tx) {
-      await post(null, target.reply, "group-info");
+      await post(null, target.reply, "group-info", opts);
       return { ok: false, code: target.error, reply: target.reply };
     }
     const tx = target.tx;
@@ -120,7 +122,7 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
         prompt.status === "APPROVED"
           ? `${tx.txId}: already handled. ${tx.instagram?.url ? `Post: ${tx.instagram.url}` : "The Instagram warning was published or is in progress."}`
           : `${tx.txId}: you already chose not to post. Send "PUBLISH ${tx.txId}" if you change your mind.`;
-      await post(tx, reply, "group-info");
+      await post(tx, reply, "group-info", opts);
       return { ok: true, duplicate: true, txId: tx.txId, reply, instagram_url: tx.instagram?.url ?? null };
     }
 
@@ -130,21 +132,21 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
 
     if (r.should_post === null) {
       const reply = `I couldn't tell whether to post the warning for ${tx.txId}. Please reply "yes" or "no".`;
-      await post(tx, reply, "group-clarify");
+      await post(tx, reply, "group-clarify", opts);
       store.touch(tx, "INSTAGRAM_DECISION_UNCLEAR");
       return { ok: true, txId: tx.txId, should_post: null, custom_note: "", interpreted_by: r.engine, reply };
     }
 
     if (!r.should_post) {
-      Object.assign(prompt, { status: "DECLINED", decidedAt: new Date().toISOString() });
+      Object.assign(prompt, { status: "DECLINED", decidedAt: new Date().toISOString(), viaSimulation: opts.simulateOnly });
       store.touch(tx, "INSTAGRAM_DECLINED");
       const reply = `👍 Understood. No Instagram post for ${tx.txId}. The transfer stays ${tx.status === "BLOCKED" ? "blocked" : tx.status === "AWAITING_OWNER" ? "on hold" : tx.status.toLowerCase()}.`;
-      await post(tx, reply, "group-confirmation");
+      await post(tx, reply, "group-confirmation", opts);
       log.info("instagram.declined", { txId: tx.txId, interpretedBy: r.engine });
       return { ok: true, txId: tx.txId, should_post: false, custom_note: "", interpreted_by: r.engine, reply };
     }
 
-    Object.assign(prompt, { status: "APPROVED", decidedAt: new Date().toISOString(), customNote: r.custom_note || null });
+    Object.assign(prompt, { status: "APPROVED", decidedAt: new Date().toISOString(), customNote: r.custom_note || null, viaSimulation: opts.simulateOnly });
     store.touch(tx, "INSTAGRAM_APPROVED_IN_TELEGRAM");
     const result = await firewall.publish(tx, { customNote: r.custom_note, notifyOwner: false });
     let reply;
@@ -153,7 +155,7 @@ function createFraudDesk({ store, firewall, group, interpreter, allowedSenders =
     else if (tx.instagram.url) reply = `✅ Fraud warning for ${tx.txId} posted on Instagram: ${tx.instagram.url}`;
     else reply = `✅ Fraud warning for ${tx.txId} posted on Instagram. Link coming shortly.`;
     if (r.custom_note) reply += `\nNote included: "${r.custom_note}"`;
-    await post(tx, reply, "group-confirmation");
+    await post(tx, reply, "group-confirmation", opts);
     return { ok: result.ok, txId: tx.txId, should_post: true, custom_note: r.custom_note, interpreted_by: r.engine, status: tx.status, instagram_url: tx.instagram.url, reply };
   }
 

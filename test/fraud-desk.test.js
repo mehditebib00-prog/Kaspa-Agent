@@ -155,3 +155,71 @@ test("sender allowlist", () => {
   assert.equal(d.senderAllowed({ id: "12345" }), true);
   assert.equal(d.senderAllowed({ username: "mallory", id: "999" }), false);
 });
+
+test("simulated replies never post into the real Telegram group", async () => {
+  const { firewall, desk, groupMsgs } = setup();
+  const tx = await firewall.analyze(scenario("critical"));
+  const before = groupMsgs.length; // the alert itself
+  await desk.handleReply({ text: "no", txId: tx.txId, source: "simulated" });
+  assert.equal(groupMsgs.length, before, "no group message for a simulated reply");
+  const last = tx.messages.at(-1);
+  assert.equal(last.simulated, true);
+  assert.equal(last.delivered, false);
+  // A real Telegram reply on another alert does post the confirmation.
+  const tx2 = await firewall.analyze(scenario("critical"));
+  const n = groupMsgs.length;
+  await desk.handleReply({ text: "no", txId: tx2.txId, source: "telegram-inbox" });
+  assert.equal(groupMsgs.length, n + 1);
+});
+
+test("inbox poller: only incoming messages after the cutoff, oldest first", async () => {
+  const { createInboxPoller } = require("../src/inbox-poller");
+  const now = Date.now();
+  const client = {
+    messages: {
+      listInboxConversations: async () => ({ data: { data: [{ id: "conv1" }] } }),
+      getInboxConversationMessages: async () => ({
+        data: {
+          messages: [
+            { id: "3", direction: "incoming", message: "yes", senderId: "1", senderName: "Owner", createdAt: new Date(now + 2000).toISOString() },
+            { id: "1", direction: "incoming", message: "old yes", senderId: "1", createdAt: new Date(now - 60_000).toISOString() },
+            { id: "2", direction: "outgoing", message: "⚠️ Possible fraud", createdAt: new Date(now + 1000).toISOString() },
+            { id: "4", direction: "incoming", message: "note: hi", senderId: "1", createdAt: new Date(now + 1500).toISOString() },
+          ],
+        },
+      }),
+    },
+  };
+  const got = [];
+  const p = createInboxPoller({ client, accountId: "acc", intervalMs: 0, isActive: () => true, since: () => now, onMessage: async (m) => got.push(m) });
+  await p.tick();
+  assert.deepEqual(got.map((m) => m.messageId), ["4", "3"]);
+  assert.equal(got[1].text, "yes");
+  assert.equal(got[1].sender.name, "Owner");
+  const idle = createInboxPoller({ client, accountId: "acc", intervalMs: 0, isActive: () => false, since: () => now, onMessage: async (m) => got.push(m) });
+  await idle.tick();
+  assert.equal(got.length, 2, "idle poller does nothing");
+});
+
+test("AI provider selection: explicit choice, then Anthropic > Gemini > Groq", () => {
+  const { pickProvider } = require("../src/risk/models");
+  assert.equal(pickProvider({ provider: "", anthropicKey: "a", geminiKey: "g", groqKey: "q" }), "anthropic");
+  assert.equal(pickProvider({ provider: "", geminiKey: "g", groqKey: "q" }), "gemini");
+  assert.equal(pickProvider({ provider: "", groqKey: "q" }), "groq");
+  assert.equal(pickProvider({ provider: "groq", anthropicKey: "a", groqKey: "q" }), "groq");
+  assert.equal(pickProvider({ provider: "rules", groqKey: "q" }), null);
+  assert.equal(pickProvider({ provider: "anthropic", groqKey: "q" }), "groq", "falls through when the chosen key is missing");
+});
+
+test("a gsk_ key in GEMINI_API_KEY is routed to Groq", () => {
+  const saved = { g: process.env.GEMINI_API_KEY, q: process.env.GROQ_API_KEY };
+  process.env.GEMINI_API_KEY = "gsk_test_not_real";
+  delete process.env.GROQ_API_KEY;
+  delete require.cache[require.resolve("../src/config")];
+  const { config } = require("../src/config");
+  assert.equal(config.ai.geminiKey, "");
+  assert.equal(config.ai.groqKey, "gsk_test_not_real");
+  process.env.GEMINI_API_KEY = saved.g ?? "";
+  if (saved.q !== undefined) process.env.GROQ_API_KEY = saved.q;
+  delete require.cache[require.resolve("../src/config")];
+});

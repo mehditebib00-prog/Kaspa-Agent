@@ -99,13 +99,33 @@ class ClaudeRiskModel {
   }
 }
 
-/** Gemini by default when GEMINI_API_KEY is set; Claude optionally; otherwise null (rules only). */
-function createRiskModel(ai) {
+class GroqRiskModel {
+  constructor({ apiKey, model, timeoutMs }) {
+    this.name = "groq";
+    this.model = model;
+    this.apiKey = apiKey;
+    this.timeoutMs = timeoutMs;
+  }
+  async analyze(input) {
+    const { groqJson } = require("./groq");
+    return validateResult(await groqJson({ apiKey: this.apiKey, model: this.model, system: SYSTEM_INSTRUCTION, schema: JSON_SCHEMA, input, timeoutMs: this.timeoutMs }));
+  }
+}
+
+/** Pick the AI provider: AI_PROVIDER if set, else the first configured of Anthropic, Gemini, Groq. */
+function pickProvider(ai) {
+  const available = { anthropic: Boolean(ai.anthropicKey), gemini: Boolean(ai.geminiKey), groq: Boolean(ai.groqKey) };
   if (ai.provider === "rules") return null;
-  if (ai.provider === "anthropic" && ai.anthropicKey) return new ClaudeRiskModel({ apiKey: ai.anthropicKey, model: ai.anthropicModel });
-  if (ai.geminiKey) return new GeminiRiskModel({ apiKey: ai.geminiKey, model: ai.geminiModel });
-  if (ai.anthropicKey) return new ClaudeRiskModel({ apiKey: ai.anthropicKey, model: ai.anthropicModel });
+  if (ai.provider && available[ai.provider]) return ai.provider;
+  return ["anthropic", "gemini", "groq"].find((p) => available[p]) || null;
+}
+
+function createRiskModel(ai) {
+  const p = pickProvider(ai);
+  if (p === "anthropic") return new ClaudeRiskModel({ apiKey: ai.anthropicKey, model: ai.anthropicModel });
+  if (p === "gemini") return new GeminiRiskModel({ apiKey: ai.geminiKey, model: ai.geminiModel });
+  if (p === "groq") return new GroqRiskModel({ apiKey: ai.groqKey, model: ai.groqModel, timeoutMs: ai.timeoutMs });
   return null;
 }
 
-module.exports = { createRiskModel, validateResult, GeminiRiskModel, ClaudeRiskModel, SYSTEM_INSTRUCTION, JSON_SCHEMA };
+module.exports = { createRiskModel, pickProvider, validateResult, GeminiRiskModel, ClaudeRiskModel, GroqRiskModel, SYSTEM_INSTRUCTION, JSON_SCHEMA };

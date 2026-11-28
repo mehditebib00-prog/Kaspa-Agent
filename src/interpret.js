@@ -108,13 +108,24 @@ function claudeInterpreter({ apiKey, model }) {
   };
 }
 
+function groqInterpreter({ apiKey, model, timeoutMs }) {
+  const { groqJson } = require("./risk/groq");
+  return {
+    name: "groq",
+    async run(payload) {
+      return validate(await groqJson({ apiKey, model, system: SYSTEM, schema: SCHEMA, input: payload, timeoutMs, maxTokens: 200 }));
+    },
+  };
+}
+
 function createReplyInterpreter(ai) {
-  let model = null;
-  if (ai.provider !== "rules") {
-    if (ai.provider === "anthropic" && ai.anthropicKey) model = claudeInterpreter({ apiKey: ai.anthropicKey, model: ai.anthropicModel });
-    else if (ai.geminiKey) model = geminiInterpreter({ apiKey: ai.geminiKey, model: ai.geminiModel });
-    else if (ai.anthropicKey) model = claudeInterpreter({ apiKey: ai.anthropicKey, model: ai.anthropicModel });
-  }
+  const { pickProvider } = require("./risk/models");
+  const p = pickProvider(ai);
+  const model =
+    p === "anthropic" ? claudeInterpreter({ apiKey: ai.anthropicKey, model: ai.anthropicModel })
+    : p === "gemini" ? geminiInterpreter({ apiKey: ai.geminiKey, model: ai.geminiModel })
+    : p === "groq" ? groqInterpreter({ apiKey: ai.groqKey, model: ai.groqModel, timeoutMs: ai.timeoutMs })
+    : null;
   return {
     name: model ? model.name : "rules",
     async interpret({ text, txId, riskScore, decision }) {

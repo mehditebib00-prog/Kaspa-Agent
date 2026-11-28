@@ -22,11 +22,12 @@ const { config } = require("./src/config");
 const log = require("./src/log");
 const { validateAnalyzeInput, isTxId } = require("./src/validation");
 const { createKaspaClient } = require("./src/kaspa");
-const { createRiskModel } = require("./src/risk/models");
+const { createRiskModel, pickProvider } = require("./src/risk/models");
 const { createStore } = require("./src/state");
 const { createFirewall } = require("./src/firewall");
 const { createFraudDesk } = require("./src/fraud-desk");
 const { createReplyInterpreter } = require("./src/interpret");
+const { createInboxPoller } = require("./src/inbox-poller");
 const { renderCardSvg, renderCardPng, fraudCaption } = require("./src/card");
 const { SCENARIOS } = require("./src/fixtures");
 const { createZernioClient, ZernioNotificationProvider, ZernioSocialProvider, ZernioTelegramGroupChannel, syncWebhook, zernioError } = require("./src/providers/zernio");
@@ -56,6 +57,46 @@ const firewall = createFirewall({ config, store, kaspa, riskModel, notifier, soc
 const desk = createFraudDesk({ store, firewall, group, interpreter: createReplyInterpreter(config.ai), allowedSenders: z.telegramAllowedSenders });
 hooks.onFlagged = desk.onFlagged;
 hooks.onInstagramUrl = desk.onInstagramUrl;
+
+const startedAt = Date.now();
+
+/**
+ * One handler for every Telegram group message, whether it arrived by webhook or by inbox polling.
+ * De-duplicated on (conversation, Telegram message id) so a reply is never processed twice.
+ */
+async function handleGroupMessage({ conversationId, messageId, text, sender, quotedMessageId, source, eventId }) {
+  if (messageId && !store.markEvent(`tg:${conversationId}:${messageId}`)) return null;
+  if (!desk.senderAllowed(sender)) {
+    log.warn("webhook.suspicious", { reason: "telegram sender not in TELEGRAM_ALLOWED_SENDERS", sender: sender?.id ?? null, source });
+    return null;
+  }
+  log.info("telegram.reply.received", { source, sender: sender?.name || sender?.username || sender?.id || null, messageId });
+  const cmd = firewall.parseCommand(text);
+  const result =
+    cmd.command === "APPROVE" || cmd.command === "FREEZE"
+      ? await firewall.handleOwnerCommand({ text, source })
+      : await desk.handleReply({ text, quotedMessageId, source, sender });
+  if (result?.txId && eventId) store.get(result.txId)?.processedWebhookIds.push(eventId);
+  return result;
+}
+
+const inboxPoller =
+  group.live && config.inboxPollMs > 0
+    ? createInboxPoller({
+        client: zernio,
+        accountId: z.telegramAccountId,
+        intervalMs: config.inboxPollMs,
+        // Only while something is waiting for the owner.
+        isActive: () => store.list().some((t) => t.instagramPrompt?.status === "ASKED" || t.status === "AWAITING_OWNER"),
+        // Never act on messages older than this server run or the oldest open alert.
+        since: () => {
+          const open = store.list().filter((t) => t.instagramPrompt?.status === "ASKED" || t.status === "AWAITING_OWNER");
+          const oldest = Math.min(...open.map((t) => Date.parse(t.instagramPrompt?.askedAt || t.createdAt)));
+          return Math.max(startedAt, Number.isFinite(oldest) ? oldest : startedAt);
+        },
+        onMessage: (m) => handleGroupMessage(m),
+      })
+    : null;
 
 const publicLink = { url: null, webhookId: null, webhookStatus: "not started", lastEventAt: null, lastEvent: null };
 
@@ -147,7 +188,7 @@ app.get("/api/health", (_req, res) => {
     messaging: { live: notifier.live, provider: notifier.name, platform: z.msgPlatform, accountConfigured: Boolean(z.msgAccountId), ownerConfigured: Boolean(z.ownerId) },
     instagram: { live: social.live && Boolean(instagramProvider), configured: Boolean(z.instagramAccountId) },
     telegramGroup: { live: group.live, configured: Boolean(z.telegramAccountId), senderAllowlist: z.telegramAllowedSenders.length > 0 },
-    replyInterpreter: config.ai.provider === "rules" || (!config.ai.geminiKey && !config.ai.anthropicKey) ? "rules" : config.ai.geminiKey && config.ai.provider !== "anthropic" ? "gemini" : "anthropic",
+    replyInterpreter: pickProvider(config.ai) || "rules",
     webhook: { ...publicLink, signatureCheck: Boolean(config.zernio.webhookSecret) },
     thresholds: { highKas: config.risk.highThresholdKas, criticalKas: config.risk.criticalThresholdKas },
     transactions: store.txs.size,
@@ -244,21 +285,16 @@ app.post("/api/webhooks/zernio", limits.webhook, async (req, res) => {
 
     // Reply in the connected Telegram group/channel → Instagram decision (or an explicit APPROVE/FREEZE).
     if (desk.isFromGroup(body)) {
-      if (!desk.senderAllowed(body.message.sender)) {
-        return log.warn("webhook.suspicious", { reason: "telegram sender not in TELEGRAM_ALLOWED_SENDERS", sender: body.message.sender?.id ?? null });
-      }
-      const cmd = firewall.parseCommand(text);
-      if (cmd.command === "APPROVE" || cmd.command === "FREEZE") {
-        const result = await firewall.handleOwnerCommand({ text, source: "telegram-group" });
-        return void (result.txId && store.get(result.txId)?.processedWebhookIds.push(eventId));
-      }
-      const result = await desk.handleReply({
+      await handleGroupMessage({
+        conversationId: body.message.conversationId,
+        messageId: body.message.platformMessageId ?? body.message.id,
         text,
-        quotedMessageId: md.quotedMessageId ?? md.quotedMessage?.platformMessageId ?? null,
-        source: "telegram-group",
         sender: body.message.sender,
+        quotedMessageId: md.quotedMessageId ?? md.quotedMessage?.platformMessageId ?? null,
+        source: "telegram-webhook",
+        eventId,
       });
-      return void (result.txId && store.get(result.txId)?.processedWebhookIds.push(eventId));
+      return;
     }
 
     if (!notifier.isFromOwner(body)) {
@@ -322,17 +358,44 @@ function persistEnv(key, value) {
   fs.writeFileSync(file, text);
 }
 
+/** Opens the tunnel, re-points the webhook, and reopens automatically when the tunnel drops. */
 async function goPublic() {
   const localtunnel = require("localtunnel");
-  publicLink.webhookStatus = "opening tunnel";
-  const tunnel = await localtunnel({ port: config.port, subdomain: config.tunnelSubdomain || undefined });
-  log.info("tunnel.open", { url: tunnel.url });
-  tunnel.on("close", () => {
-    publicLink.webhookStatus = "tunnel closed";
-    log.warn("tunnel.closed", {});
-  });
-  tunnel.on("error", (e) => log.warn("tunnel.error", { error: e.message }));
+  let tunnel = null;
+  let reopening = false;
+  const reopen = (why) => {
+    if (reopening) return;
+    reopening = true;
+    publicLink.webhookStatus = "tunnel reconnecting";
+    log.warn("tunnel.reopen", { why });
+    try { tunnel?.close(); } catch {}
+    setTimeout(() => { reopening = false; open().catch((e) => { log.error("tunnel.open.failed", { error: e.message }); setTimeout(() => reopen("open failed"), 10_000); }); }, 3000);
+  };
+  async function open() {
+    publicLink.webhookStatus = "opening tunnel";
+    tunnel = await localtunnel({ port: config.port, subdomain: config.tunnelSubdomain || undefined });
+    const t = tunnel;
+    log.info("tunnel.open", { url: t.url });
+    t.on("close", () => { if (t === tunnel) reopen("closed"); });
+    t.on("error", (e) => log.warn("tunnel.error", { error: e.message }));
+    await syncPublicWebhook(t.url);
+  }
+  // Watchdog: localtunnel can silently stop forwarding (Zernio then sees 408/503).
+  setInterval(async () => {
+    if (!tunnel || reopening) return;
+    try {
+      const r = await fetch(`${tunnel.url}/api/health`, { headers: { "bypass-tunnel-reminder": "1" }, signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) reopen(`health HTTP ${r.status}`);
+    } catch (e) {
+      reopen(`health ${e.name}`);
+    }
+  }, 45_000).unref();
+  await open();
+}
+
+async function syncPublicWebhook(tunnelUrl) {
   if (!zernio) return void (publicLink.webhookStatus = "zernio not configured");
+  const tunnel = { url: tunnelUrl };
   try {
     if (!config.zernio.webhookSecret) {
       config.zernio.webhookSecret = crypto.randomBytes(24).toString("hex");
@@ -360,7 +423,8 @@ if (require.main === module) {
       instagram: instagramProvider ? "zernio" : social.name,
       signedWebhooks: Boolean(config.zernio.webhookSecret),
     });
-    if (process.argv.includes("--public") || config.publicTunnel) goPublic();
+    if (process.argv.includes("--public") || config.publicTunnel) goPublic().catch((e) => log.error("tunnel.start.failed", { error: e.message }));
+    inboxPoller?.start();
   });
 }
 
