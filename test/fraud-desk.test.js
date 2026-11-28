@@ -223,3 +223,15 @@ test("a gsk_ key in GEMINI_API_KEY is routed to Groq", () => {
   if (saved.q !== undefined) process.env.GROQ_API_KEY = saved.q;
   delete require.cache[require.resolve("../src/config")];
 });
+
+test("approving a held transfer closes its Instagram question", async () => {
+  const { firewall, desk, posts } = setup();
+  const med = await firewall.analyze(scenario("medium"));
+  assert.equal(med.instagramPrompt.status, "ASKED");
+  await firewall.handleOwnerCommand({ text: `APPROVE ${med.txId}`, source: "test" });
+  assert.equal(med.instagramPrompt.status, "CLOSED");
+  const crit = await firewall.analyze(scenario("critical"));
+  const r = await desk.handleReply({ text: "yes", source: "telegram-inbox" });
+  assert.equal(r.txId, crit.txId, "plain yes binds to the only open alert");
+  assert.equal(posts.length, 1);
+});

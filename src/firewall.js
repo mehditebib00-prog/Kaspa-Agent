@@ -175,6 +175,8 @@ function createFirewall({ config, store, kaspa, riskModel, notifier, social, hoo
     if (tx.status === "BLOCKED") return refuse(tx, "BLOCK_NOT_APPROVABLE", `${tx.txId} was blocked by a critical security rule and can't be approved from chat. Review it in the KaspaGuard dashboard.`);
     if (!store.canTransition(tx, "ALLOWED") || tx.status !== "AWAITING_OWNER") return refuse(tx, "INVALID_STATE", `${tx.txId} is ${tx.status.toLowerCase().replace("_", " ")} and can't be approved.`);
     store.transition(tx, "ALLOWED", "OWNER_APPROVED", { decision: "ALLOW" });
+    // The owner vouched for this transfer: close any open "post a fraud warning?" question.
+    if (tx.instagramPrompt?.status === "ASKED") Object.assign(tx.instagramPrompt, { status: "CLOSED", decidedAt: new Date().toISOString() });
     log.info("owner.approved", { txId: tx.txId });
     const reply = `✅ ${tx.txId} approved. The transfer of ${tx.amountKas} KAS is released for signing in your wallet.`;
     await confirm(tx, reply);
